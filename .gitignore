@@ -1,0 +1,18 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+klocka/bygg/
+
+# Nycklar och parkoppling hör hemma i ~/.klockmick och ska aldrig hit.
+.klockmick/
+signering/
+*.p12
+*.jks
+*.keystore
+*.key
+*.crt
+*.der
+losen.bin
+hemligt.bin
+nat.json
+installation.log
