@@ -1,8 +1,8 @@
 # Klockmick
 
 Use a Galaxy Watch as the microphone for [Wispr Flow](https://wisprflow.ai) on a Windows PC. Hold the button on the
-watch, talk, let go. Wispr types the text where your cursor is. The same button can ask Wispr Lens about your screen, save
-a note or talk to a local assistant, and one tap mutes the PC's microphone.
+watch, talk, let go. Wispr types the text where your cursor is. The same button can save a note or talk to a
+local assistant, and one tap mutes the PC's microphone.
 
 I built it to dictate away from the laptop without sending my voice unencrypted across the wifi. It has two parts: a watch app in plain Java (44 kB, no Gradle, no libraries) and a
 receiver in Python that uses nothing outside the standard library once the watch is paired.
@@ -51,7 +51,7 @@ Tap one of the five icons under the button, or turn the bezel.
 | Mode | On the watch | On the PC |
 |---|---|---|
 | Dictate | Hold and talk | Wispr types where the cursor is. On a locked PC the dictation becomes a note. |
-| Screen | Hold and ask | The receiver holds down Wispr's Lens shortcut, and Lens answers about what is on the screen. |
+| Screen | Hold and ask | The receiver holds down Wispr's Lens shortcut. Lens needs Flow Pro and Command Mode. Without them you get no answer, although the watch shows **Skickat**. |
 | Note | Hold and talk | The text is added to one Markdown file per day. Works on a locked PC. |
 | HK-47 | Hold and ask, then confirm the text | The question goes to my own assistant, and the watch shows and reads out the answer. |
 | PC microphone | Tap | Mutes or unmutes every physical microphone on the PC. The watch shows which one it is. |
@@ -223,8 +223,10 @@ with the microphone muted and an assistant that never answers. They press no key
 
 - Works since 20 December 2026 on my own setup: Windows 11, Galaxy Watch8, Wispr Flow and VB-CABLE.
 - Windows only.
-- Version 1.1 has been on my watch since 21 December 2026, and dictation works there. The other four modes and the update
-  from the watch have so far run only in an Android emulator and in the tests.
+- Version 1.1 has been on my watch since 21 December 2026, and dictation works there. Notes, HK-47, the microphone
+  switch and the update from the watch have so far run only in an Android emulator and in the tests.
+- Screen mode does not work for me. My Wispr account is on Flow Basic, and Wispr refuses Lens there. My tests only checked
+  that the shortcut was held down, so they missed it. I am rebuilding the mode to use the HK-47 assistant instead.
 - Klockmick has to be open on the watch.
 - Passing the PC's microphone to Wispr requires a running receiver. Quit it, and Wispr only hears the watch.
 

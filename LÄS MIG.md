@@ -1,6 +1,6 @@
 # Klockmick
 
-Håll in knappen på Galaxy Watch, prata och släpp. Wispr Flow på datorn skriver texten där markören står. Klockan kan också fråga Wispr om det du har på skärmen, spara anteckningar, prata med HK-47 och stänga av datorns mikrofon.
+Håll in knappen på Galaxy Watch, prata och släpp. Wispr Flow på datorn skriver texten där markören står. Klockan kan också spara anteckningar, prata med HK-47 och stänga av datorns mikrofon.
 
 ## Första gången
 
@@ -44,7 +44,7 @@ Under knappen finns fem små ikoner. Tryck på en av dem eller vrid på klockans
 | Ikon | Vad du gör | Vad som händer |
 |---|---|---|
 | Mikrofon | Håll in och prata | Wispr skriver texten där markören står. Är datorn låst blir det en anteckning i stället. |
-| Skärm | Håll in och fråga | Wispr Lens svarar på datorn om det som syns på skärmen. |
+| Skärm | Håll in och fråga | Kräver Flow Pro och Command Mode i Wispr. Utan dem kommer inget svar, fast klockan visar "Skickat". Läget byggs om. |
 | Papper | Håll in och prata | Texten läggs i dagens anteckningsfil. Fungerar också när datorn är låst. |
 | Robot | Håll in och fråga | Klockan visar vad HK-47 hörde. Tryck på bocken för att skicka eller krysset för att ångra. Svaret tar ungefär en minut och klockan vibrerar när det kommer. |
 | Överstruken mikrofon | Tryck en gång | Datorns mikrofoner stängs av i alla program. Klockan visar "Du är tyst" eller "Du hörs". Två korta vibrationer betyder avstängd, en lång betyder på. |
