@@ -1,6 +1,6 @@
 # Klockmick
 
-Håll in knappen på Galaxy Watch, prata och släpp. Wispr Flow på datorn skriver texten där markören står.
+Håll in knappen på Galaxy Watch, prata och släpp. Wispr Flow på datorn skriver texten där markören står. Klockan kan också fråga Wispr om det du har på skärmen, spara anteckningar, prata med HK-47 och stänga av datorns mikrofon.
 
 ## Första gången
 
@@ -33,15 +33,37 @@ Menynamnen följer Samsungs engelska guide. De svenska namnen på just din klock
 1. Öppna Wispr Flow på datorn: **Settings → General → Microphone → Change**.
 2. Välj **CABLE Output (VB-Audio Virtual Cable)**. Syns den inte: klicka på **Show other devices**.
 
-Kontroll: dubbelklicka på `Starta Klockmick.cmd`. Fönstret ska visa "Klockan är ansluten" när du öppnar appen på klockan, och klockan ska visa "Håll in och prata".
+Kontroll: dubbelklicka på `Starta Klockmick.cmd`. Inget fönster öppnas. En mikrofon visas i aktivitetsfältet bredvid klockan (klicka på pilen ^ om den inte syns). När du öppnar Klockmick på klockan ska den visa "Håll in och prata".
 
 ## Varje dag
 
-1. Dubbelklicka på `Starta Klockmick.cmd` och låt fönstret vara öppet.
-2. Ställ markören där texten ska in.
-3. Öppna Klockmick på klockan. Håll in knappen tills klockan vibrerar, prata och släpp.
+Klockmick startar med Windows, så du behöver inte starta något på datorn. Öppna Klockmick på klockan, håll in den stora knappen tills klockan vibrerar, prata och släpp.
 
-Vill du diktera med datorns vanliga mikrofon: högerklicka på Wisprs lilla flytande fält, välj **Microphone** och byt. Byt tillbaka till CABLE Output när du ska använda klockan.
+Under knappen finns fem små ikoner. Tryck på en av dem eller vrid på klockans ring för att byta:
+
+| Ikon | Vad du gör | Vad som händer |
+|---|---|---|
+| Mikrofon | Håll in och prata | Wispr skriver texten där markören står. Är datorn låst blir det en anteckning i stället. |
+| Skärm | Håll in och fråga | Wispr Lens svarar på datorn om det som syns på skärmen. |
+| Papper | Håll in och prata | Texten läggs i dagens anteckningsfil. Fungerar också när datorn är låst. |
+| Robot | Håll in och fråga | Klockan visar vad HK-47 hörde. Tryck på bocken för att skicka eller krysset för att ångra. Svaret tar ungefär en minut och klockan vibrerar när det kommer. |
+| Överstruken mikrofon | Tryck en gång | Datorns mikrofoner stängs av i alla program. Klockan visar "Du är tyst" eller "Du hörs". Två korta vibrationer betyder avstängd, en lång betyder på. |
+
+**HK-47:s röst** spelas upp av sig själv bara när klockans ljud är på. På vibration och ljudlöst visas texten, och du trycker på högtalaren om du vill höra den. Rösten kommer från ElevenLabs och drar av din kvot där. Den hämtas först när klockan ska spela den.
+
+**Anteckningarna** ligger i `.klockmick\anteckningar` i din hemmapp, en fil per dag. HK-47 gör om talet till text. Är HK-47 inte igång sparas ljudet krypterat och skrivs ut när den är tillbaka.
+
+**Datorns vanliga mikrofon** fungerar med Wispr som förut. Wispr ska stå kvar på CABLE Output, och Klockmick släpper fram datorns mikrofon när du trycker ned Wisprs tangenter. Det kräver att Klockmick är igång.
+
+## Ikonen i aktivitetsfältet
+
+Klicka på mikrofonen bredvid datorns klocka. I menyn kan du stänga av mikrofonen, öppna anteckningarna och loggen, välja vilken HK-47 klockan pratar med, pausa, avsluta och bestämma om Klockmick ska starta med Windows.
+
+## Nya versioner på klockan
+
+Klockan frågar själv när datorn har en ny version. Tryck på bocken, så hämtar klockan den från datorn. Utvecklarläget behövs inte. Ibland visar Android en egen ruta först, och då trycker du på **Uppdatera** i den.
+
+Säger klockan "Ingen uppdatering" varje gång: kör `Installera på klockan.cmd` igen som i avsnitt 2 och svara **j** på frågan om det är samma klocka. Parkopplingen blir kvar.
 
 ## Skydd
 
@@ -52,8 +74,12 @@ Vill du diktera med datorns vanliga mikrofon: högerklicka på Wisprs lilla flyt
 | En främmande klocka får datorn att skriva | Datorn godtar bara din klockas nyckel. Klockan kan inte lämna ut nyckeln. |
 | En annan enhet låtsas vara klockan när du installerar | Du skriver av en kod från klockans skärm. Stämmer den inte godkänner datorn ingen klocka. |
 | Klockan ansluter på fel nät | Klockan använder bara wifi och bara adresser på samma lokala nät. Datorn öppnar porten bara på nät du har godkänt. |
-| Mikrofonen blir kvar öppen | Mikrofonen är på bara medan du håller in knappen, högst två minuter. Släcks skärmen avslutas dikteringen. |
-| Texten kommer i fel fönster | Är datorn låst, saknas kabeln eller är Wispr avstängt säger klockan ifrån och datorn skriver inget. Bryts kontakten sparas inget ljud till senare. |
+| Klockans mikrofon blir kvar öppen | Den är på bara medan du håller in knappen, högst två minuter. Släcks skärmen avslutas inspelningen. |
+| Datorns mikrofon öppnas i smyg | Klockmick öppnar den bara medan Wisprs tangenter hålls ned eller Wispr lyssnar, och ljudet går bara till Wispr. |
+| Datorns mikrofon blir kvar avstängd | Klockmick slår på den igen när programmet avslutas, och vid nästa start om det kraschade. |
+| HK-47 får något du inte menade | Inget skickas förrän du har läst texten på klockan och tryckt på bocken. |
+| En falsk uppdatering | Klockan hämtar bara från din parkopplade dator, jämför kontrollsumman, och Android godtar bara appar signerade med samma nyckel. |
+| Texten kommer i fel fönster | Är datorn låst, saknas kabeln eller är Wispr avstängt säger klockan ifrån och datorn skriver inget. Bryts kontakten mitt i en diktering sparas inget ljud till senare. |
 | Rösten hörs i högtalarna | Datorn spelar bara upp i en virtuell ljudkabel. |
 
 Det här skyddar inte Klockmick mot: någon som redan styr ditt Windows-konto, och någon på ditt wifi som överbelastar porten så att klockan inte kommer fram. Wispr behandlar ljudet på samma sätt som när du pratar i datorns mikrofon.
@@ -64,7 +90,7 @@ Byter du fönster medan du pratar skriver Wispr i det nya fönstret. Låses dato
 
 Öppna en terminal i den här mappen.
 
-Kontrollera att allt är på plats (trycker inte på några tangenter):
+Det mesta finns också i ikonens meny. Kontrollera att allt är på plats (trycker inte på några tangenter):
 
 ```powershell
 python pc\klockmick.py kontroll
@@ -85,16 +111,20 @@ python pc\klockmick.py glöm
 ## Om det strular
 
 - **"Datorn når inte klockan" vid installationen:** jämför nätnamnet på klockan (**Inställningar → Anslutningar → Wi-Fi**) med datorns. Skiljer de sig: byt nät på datorn. Är de lika: slå på valet som stänger av automatiskt Wi-Fi under **Inställningar → Utvecklaralternativ** (på engelska **Turn off automatic Wi-Fi**) och stäng av Bluetooth på klockan medan du installerar. Hjälper inte det och båda är på 5-nätet: flytta datorn till 2.4-nätet. Med båda på 5 fick datorn aldrig kontakt när Klockmick provades, med datorn på 2.4 gick det direkt.
-- **Klockan söker datorn:** kontrollera att fönstret säger "Lyssnar på". Frågar Windows om brandväggen första gången: tillåt Python på den nätverkstyp som ditt hemnät har.
+- **Klockan söker datorn:** klicka på mikrofonen i aktivitetsfältet. Den översta raden säger vad som är fel. Saknas ikonen: dubbelklicka på `Starta Klockmick.cmd`. Frågar Windows om brandväggen första gången: tillåt Python på den nätverkstyp som ditt hemnät har. Klickade du bort frågan: öppna **Windows-säkerhet → Brandvägg och nätverksskydd → Tillåt en app genom brandväggen**, klicka på **Ändra inställningar** och kryssa i Python för den nätverkstypen. Mottagaren körs av `pythonw.exe`, som behöver en egen tillåtelse.
+- **Ikonen säger "Porten är upptagen":** en äldre Klockmick är igång i ett eget fönster. Stäng fönstret, så tar den nya över inom fem sekunder.
 - **"Datorn är upptagen":** en Ctrl-, Alt-, Skift- eller Windows-tangent hålls nere, eller så pågår en diktering.
 - **"Ljudkabeln saknas":** starta om datorn efter installationen av VB-CABLE.
 - **Ingen text men klockan säger "Skickat":** Wispr lyssnar på fel mikrofon, se avsnitt 3.
+- **Wispr hör inte datorns vanliga mikrofon:** kontrollera att Klockmick är igång och att **Släpp fram datorns mikrofon till Wispr** är ikryssat i menyn.
+- **"HK-47 svarar inte":** HK-47 är inte igång, eller så är fel port vald i menyn.
+- **Något annat:** välj **Öppna loggen** i menyn. Det du säger skrivs aldrig i loggen.
 
 ## Filer
 
 - `pc\` är mottagaren. Den kräver Python 3.10 eller senare, och installationen kräver paketen `cryptography` och `cffi`.
 - `klocka\` är klockappens källkod och `Klockmick.apk` den färdiga appen. `python bygg.py` bygger om den.
 - `test\` innehåller testerna: `python -m pytest test`.
-- Nycklar och parkoppling ligger i `.klockmick` i din hemmapp. Dela aldrig den mappen.
+- Nycklar, parkoppling, anteckningar, inställningar och logg ligger i `.klockmick` i din hemmapp. Dela aldrig den mappen.
 
 Idén kommer från WristMic (MIT-licens). Koden här är skriven från grunden.

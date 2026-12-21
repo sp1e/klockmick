@@ -88,6 +88,10 @@ def _fraga(text, giltig, tips="Skriv exakt det som står på klockan."):
         print("   Det ser inte rätt ut. " + tips)
 
 
+def _ja(text):
+    return _fraga(text, lambda s: s.lower() in ("j", "ja", "n", "nej"), "Skriv j eller n.").lower().startswith("j")
+
+
 def _fraga_adress(text):
     return _fraga(text, _ar_adress, "Skriv fyra tal med punkt emellan, sedan kolon och porten.")
 
@@ -201,6 +205,19 @@ def installera_app(adb, serie):
         raise InstallationsFel("Appen gick inte att installera: %s%s" % (ut, tips))
 
 
+def tillat_uppdateringar(adb, serie):
+    """Låter appen installera nya versioner av sig själv, så att klockan inte behöver utvecklarläget nästa gång."""
+    rc, ut = _adb(adb, "-s", serie, "shell", "appops set %s REQUEST_INSTALL_PACKAGES allow" % PAKET)
+    _logga("lov att uppdatera: rc=%d %s" % (rc, ut))
+    if rc or ut:
+        print("   Klockan sa nej till att appen uppdaterar sig själv. Den frågar dig i stället nästa gång.")
+
+
+def samma_klocka():
+    """Ska parkopplingen som finns behållas? Då räcker det att appen byts ut."""
+    return identitet.KLOCKA.exists() and _ja("Är det samma klocka som du redan använder med Klockmick? (j/n) ")
+
+
 def parkoppla(adb, serie, ip, port=identitet.PORT):
     """Byter certifikat och returnerar klockans. De privata nycklarna stannar där de skapades."""
     identitet.skapa()
@@ -243,12 +260,46 @@ def fraga_om_nat():
     if n.avtryck in identitet.godkanda_nat():
         print("Nätet är redan godkänt.")
         return n
-    if input("Är det här ditt hemnät, och ska Klockmick få lyssna på det? (j/n) ").strip().lower() != "j":
+    if not _ja("Är det här ditt hemnät, och ska Klockmick få lyssna på det? (j/n) "):
         print("Nätet är inte godkänt. Klockmick lyssnar inte här.")
         return None
     identitet.godkann_nat(n.avtryck)
     print("Nätet är godkänt.")
     return n
+
+
+def _byt_nycklar(adb, serie, ip):
+    print("3. Byter nycklar ...")
+    klocka = parkoppla(adb, serie, ip)
+    _logga("nycklarna är utbytta")
+    bekrafta(klocka)
+    _logga("klart, klockan är parkopplad")
+    print("\nKlart. Klockan är parkopplad.")
+    print("\nGör det här nu:")
+    print("   1. Håll ett finger på koden på klockan i en sekund och tillåt mikrofonen.")
+
+
+def _behall_nycklarna(adb, serie):
+    _adb(adb, "-s", serie, "shell", "input keyevent WAKEUP; am start -n %s/.Skarm" % PAKET)
+    _logga("klart, appen är uppdaterad och parkopplingen är kvar")
+    print("\nKlart. Appen är uppdaterad och parkopplingen är kvar.")
+    print("\nGör det här nu:")
+    print("   1. Titta på klockan. Står det \"Inte parkopplad\": kör installationen igen och svara n på frågan om")
+    print("      det är samma klocka.")
+
+
+def _installera(adb, nat, serie, samma):
+    print("\n2. Installerar appen ...")
+    installera_app(adb, serie)
+    _logga("appen är installerad")
+    tillat_uppdateringar(adb, serie)
+    if samma:
+        _behall_nycklarna(adb, serie)
+    else:
+        _byt_nycklar(adb, serie, nat.ip)
+    print("   2. Återställ klockan under Inställningar > Utvecklaralternativ: stäng av Trådlös felsökning,")
+    print("      ADB-felsökning och valet om automatiskt Wi-Fi. Slå på Bluetooth igen om du stängde av det.")
+    print("   3. Starta mottagaren om den inte är igång: dubbelklicka på \"Starta Klockmick.cmd\".")
 
 
 def kor():
@@ -261,21 +312,9 @@ def kor():
         nat = fraga_om_nat()
         if nat is None:
             raise InstallationsFel("Installationen kräver ett godkänt nät.")
+        samma = samma_klocka()
         serie = anslut(adb, nat)
-        print("\n2. Installerar appen ...")
-        installera_app(adb, serie)
-        _logga("appen är installerad")
-        print("3. Byter nycklar ...")
-        klocka = parkoppla(adb, serie, nat.ip)
-        _logga("nycklarna är utbytta")
-        bekrafta(klocka)
-        _logga("klart, klockan är parkopplad")
-        print("\nKlart. Klockan är parkopplad.")
-        print("\nGör det här nu:")
-        print("   1. Håll ett finger på koden på klockan i en sekund och tillåt mikrofonen.")
-        print("   2. Återställ klockan under Inställningar > Utvecklaralternativ: stäng av Trådlös felsökning,")
-        print("      ADB-felsökning och valet om automatiskt Wi-Fi. Slå på Bluetooth igen om du stängde av det.")
-        print("   3. Starta mottagaren: dubbelklicka på \"Starta Klockmick.cmd\".")
+        _installera(adb, nat, serie, samma)
     except InstallationsFel as e:
         _logga("avbrutet: %s" % e)
         sys.exit("\nAvbrutet: %s" % e)

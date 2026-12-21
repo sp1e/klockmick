@@ -11,11 +11,18 @@ from collections import Counter, OrderedDict
 
 import diktering
 import natverk
+import uppdatering
 
 # Klockan -> datorn
 START, LJUD, STOPP, PING = 0x01, 0x02, 0x03, 0x05
-# Datorn -> klockan
+HEJ, MIK, HK_SKICKA, HK_KASTA, HAMTA, HK_TALA = 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B
+# Datorn -> klockan. Allt från LAGE och uppåt skickas bara till en klocka som har sagt HEJ (version 1.1 och senare).
 VALKOMMEN, PONG, RESULTAT = 0x10, 0x11, 0x13
+LAGE, HK_TEXT, HK_LJUD, APP, APP_BIT = 0x14, 0x15, 0x16, 0x17, 0x18
+
+# Tillåten längd på det klockan skickar
+LANGDER = {START: (0, 1), LJUD: (diktering.RUTA,), STOPP: (0,), PING: (0,), HEJ: (4,), MIK: (1,), HK_SKICKA: (2,),
+           HK_KASTA: (2,), HAMTA: (4,), HK_TALA: (2,)}
 
 HANDSKAKNING_SEK = 5.0    # hela TLS-handskakningen, inte per paket
 TYST_SEK = 8.0            # klockan pingar varannan sekund
@@ -24,6 +31,9 @@ MAX_PER_ADRESS = 2        # så att en enda enhet inte kan ta alla platser
 SVAR_PER_FRAGA = 3        # klockan sänder samma sökfråga högst tre gånger
 LJUDBUDGET_START = 5 * 32000
 LJUDBUDGET_PER_SEK = 40000  # 1,25 gånger realtid
+LAGE_SEK = 0.3            # så ofta jämförs datorns läge med det klockan visar
+BIT = 16000               # största biten av en röst eller en app
+MAX_HAMTNINGAR = 3        # per anslutning
 
 
 class Protokollfel(Exception):
@@ -33,16 +43,28 @@ class Protokollfel(Exception):
 class Anslutning:
     """En godkänd klocka. All läsning och skrivning sker i en tråd, eftersom TLS-objekt inte tål annat."""
 
-    def __init__(self, tls, dikterare):
-        self.tls, self.dikterare = tls, dikterare
+    def __init__(self, tls, nav):
+        self.tls, self.nav = tls, nav
         self.ut = queue.Queue()
         self.buf = bytearray()
         self.aktiv = None
         self.stangd = threading.Event()
         self.budget, self.budget_tid = LJUDBUDGET_START, time.monotonic()
+        self.ny, self.lage, self.lage_tid, self.hamtningar = False, None, 0.0, 0
 
     def svara(self, typ, data=b""):
         self.ut.put(struct.pack(">BH", typ, len(data)) + data)
+
+    def resultat(self, kod):
+        self.svara(RESULTAT, bytes([kod]))
+
+    def skicka_text(self, nr, slag, data):
+        self.svara(HK_TEXT, struct.pack(">BH", slag, nr) + data)
+
+    def skicka_ljud(self, nr, mp3):
+        """En del av svaret som ljud. Den sista biten är märkt, så att klockan kan börja spela."""
+        for i in range(0, len(mp3) or 1, BIT):
+            self.svara(HK_LJUD, struct.pack(">HB", nr, i + BIT >= len(mp3)) + mp3[i:i + BIT])
 
     def stang(self):
         self.stangd.set()
@@ -52,6 +74,7 @@ class Anslutning:
         senast = time.monotonic()
         try:
             while not self.stangd.is_set():
+                self._visa_lage()
                 self._skriv()
                 try:
                     data = self.tls.recv(8192)
@@ -65,8 +88,20 @@ class Anslutning:
                 self.buf += data
                 self._tolka()
         finally:
+            if self.ny:
+                self.nav.franskild(self)
             if self.aktiv:
                 self.aktiv.avsluta(diktering.TAPPAD)
+
+    def _visa_lage(self, genast=False):
+        """Skickar datorns läge när det har ändrats, eller genast som svar på en knapptryckning."""
+        nu = time.monotonic()
+        if not self.ny or not genast and nu - self.lage_tid < LAGE_SEK:
+            return
+        self.lage_tid, lage = nu, self.nav.lage()
+        if genast or lage != self.lage:
+            self.lage = lage
+            self.svara(LAGE, lage)
 
     def _skriv(self):
         while True:
@@ -81,7 +116,7 @@ class Anslutning:
     def _tolka(self):
         while len(self.buf) >= 3:
             typ, langd = self.buf[0], (self.buf[1] << 8) | self.buf[2]
-            if langd != (diktering.RUTA if typ == LJUD else 0):
+            if langd not in LANGDER.get(typ, ()):
                 raise Protokollfel("fel längd %d för typ %d" % (langd, typ))
             if len(self.buf) < 3 + langd:
                 return
@@ -97,17 +132,52 @@ class Anslutning:
         elif typ == PING:
             self.svara(PONG)
         elif typ == START:
-            resultat = self.dikterare.starta(lambda kod: self.svara(RESULTAT, bytes([kod])))
-            if isinstance(resultat, int):
-                self.svara(RESULTAT, bytes([resultat]))
-            else:
-                self.aktiv = resultat
+            self._starta(data[0] if data else diktering.DIKTERA)
         elif typ == STOPP:
             if self.aktiv:
                 self.aktiv.avsluta()
                 self.aktiv = None
+        elif typ == HEJ:
+            if not self.ny:
+                self.ny = True
+                self.nav.ansluten(self)
+        elif not self.ny:
+            raise Protokollfel("typ %d före HEJ" % typ)
+        elif typ == MIK:
+            self.nav.mikrofonen(data == b"\x01")
+            self._visa_lage(genast=True)
+        elif typ == HK_SKICKA:
+            self.nav.samtal.skicka(int.from_bytes(data, "big"))
+        elif typ == HK_KASTA:
+            self.nav.samtal.kasta(int.from_bytes(data, "big"))
+        elif typ == HK_TALA:
+            self.nav.samtal.tala(int.from_bytes(data, "big"))
+        elif typ == HAMTA:
+            self._skicka_app(int.from_bytes(data, "big"))
+
+    def _starta(self, lage):
+        if lage > diktering.HK:
+            raise Protokollfel("okänt läge %d" % lage)
+        if self.aktiv:   # en ny START utan STOPP: den gamla är slut
+            self.aktiv.avsluta()
+            self.aktiv = None
+        resultat = self.nav.starta(lage, self.resultat)
+        if isinstance(resultat, int):
+            self.resultat(resultat)
         else:
-            raise Protokollfel("okänd typ %d" % typ)
+            self.aktiv = resultat
+
+    def _skicka_app(self, version):
+        """Skickar klockappen som ligger i mappen. Android på klockan kontrollerar signaturen."""
+        self.hamtningar += 1
+        paket = uppdatering.las()
+        if paket is None or paket[0] != version or self.hamtningar > MAX_HAMTNINGAR:
+            self.svara(APP, bytes(40))   # version 0: det finns inget att hämta
+            return
+        _, apk, summa = paket
+        self.svara(APP, struct.pack(">II", version, len(apk)) + summa)
+        for i in range(0, len(apk), BIT):
+            self.svara(APP_BIT, apk[i:i + BIT])
 
     def _dra_budget(self, antal):
         nu = time.monotonic()
@@ -121,9 +191,9 @@ class Anslutning:
 class Server:
     """Öppnar portarna när datorn är på ett godkänt nät och stänger dem annars."""
 
-    def __init__(self, tls_kontext, klocka_der, soknyckel, dikterare, logg, port):
+    def __init__(self, tls_kontext, klocka_der, soknyckel, nav, logg, port):
         self.ctx, self.klocka, self.soknyckel = tls_kontext, klocka_der, soknyckel
-        self.dikterare, self.logg, self.port = dikterare, logg, port
+        self.nav, self.logg, self.port = nav, logg, port
         self.las = threading.Lock()
         self.nat, self.socklar, self.aktiv = None, (), None
         self.oprovade = Counter()  # adress -> antal
@@ -189,7 +259,7 @@ class Server:
             tls = self._handskakning(s)
             self._lamna_plats(adress)
             oprovad = False
-            self._kor(Anslutning(tls, self.dikterare), adress)
+            self._kor(Anslutning(tls, self.nav), adress)
         except Protokollfel as e:
             self.logg("Anslutningen från %s stängdes: %s" % (adress, e))
         except (OSError, ValueError) as e:  # ssl.SSLError är ett OSError

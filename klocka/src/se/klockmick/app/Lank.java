@@ -19,6 +19,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -39,12 +40,19 @@ final class Lank {
         void lage(int lage);
 
         void resultat(int kod);
+
+        /** LAGE, HK_TEXT, HK_LJUD, APP eller APP_BIT. Längden är kontrollerad. */
+        void meddelande(int typ, ByteBuffer data);
     }
 
     static final int AV = 0, INGET_WIFI = 1, SOKER = 2, ANSLUTEN = 3, EJ_PARKOPPLAD = 4;
 
-    static final int START = 0x01, LJUD = 0x02, STOPP = 0x03, PING = 0x05;
-    private static final int VALKOMMEN = 0x10, PONG = 0x11, RESULTAT = 0x13;
+    // Klockan -> datorn
+    static final int START = 0x01, LJUD = 0x02, STOPP = 0x03, PING = 0x05, HEJ = 0x06, MIK = 0x07, HK_SKICKA = 0x08,
+            HK_KASTA = 0x09, HAMTA = 0x0A, HK_TALA = 0x0B;
+    // Datorn -> klockan
+    static final int LAGE = 0x14, HK_TEXT = 0x15, HK_LJUD = 0x16, APP = 0x17, APP_BIT = 0x18;
+    private static final int VALKOMMEN = 0x10, PONG = 0x11, RESULTAT = 0x13, MAX_BIT = 16000, MAX_TEXT = 12000;
     private static final byte[] FRAGA = "KMIC?\u0001".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] SVAR = "KMIC!\u0001".getBytes(StandardCharsets.US_ASCII);
     private static final String TAGG = "Klockmick";
@@ -103,18 +111,35 @@ final class Lank {
             while (oppen) {
                 int typ = in.readUnsignedByte(), n = in.readUnsignedShort();
                 if (typ == VALKOMMEN && n == 0) {   // först nu har datorn godkänt klockans nyckel
+                    skicka(HEJ, ByteBuffer.allocate(4).putInt(version).array());
                     session = this;
                     lyssnare.lage(ANSLUTEN);
                 } else if (typ == RESULTAT && n == 1) {
                     lyssnare.resultat(in.readUnsignedByte());
+                } else if (rattLangd(typ, n)) {
+                    byte[] data = new byte[n];
+                    in.readFully(data);
+                    lyssnare.meddelande(typ, ByteBuffer.wrap(data));
                 } else if (typ != PONG || n != 0) {
                     throw new IOException("okänt svar");
                 }
             }
         }
+
+        private boolean rattLangd(int typ, int n) {
+            switch (typ) {
+                case LAGE: return n == 5;
+                case HK_TEXT: return n >= 3 && n <= 3 + MAX_TEXT;
+                case HK_LJUD: return n >= 3 && n <= 3 + MAX_BIT;
+                case APP: return n == 40;
+                case APP_BIT: return n > 0 && n <= MAX_BIT;
+                default: return false;
+            }
+        }
     }
 
     private final Minne minne;
+    private final int version;
     private final Lyssnare lyssnare;
     private final ConnectivityManager cm;
     private final SecureRandom slump = new SecureRandom();
@@ -130,6 +155,7 @@ final class Lank {
 
     Lank(Context c, Lyssnare lyssnare) {
         this.minne = new Minne(c);
+        this.version = Uppdatering.egenVersion(c);
         this.lyssnare = lyssnare;
         this.cm = c.getSystemService(ConnectivityManager.class);
     }

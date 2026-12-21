@@ -3,6 +3,7 @@ import queue
 import threading
 import time
 
+import mikrofon
 import win
 
 RUTA = 640                # 20 ms ljud
@@ -12,19 +13,42 @@ FORSPRANG = 0.35          # Wispr behöver öppna mikrofonen innan ljudet börja
 FORSPRANG_MAX = 1.0
 EFTERSLAP = 0.4           # tystnad efter sista ordet innan kortkommandot släpps
 
-# Koder till klockan
+# Vad klockan vill göra med talet
+DIKTERA, SKARMEN, ANTECKNA, HK = range(4)
+
+# Koder till klockan. De åtta första finns sedan version 1.0.
 KLAR, LAST, INGEN_KABEL, INGEN_WISPR, UPPTAGEN, TIDSGRANS, TAPPAD, FEL = range(8)
+FEL_MIKROFON, ANTECKNAT, SENARE, TYST, INGEN_HK, EJ_SPARAD = range(8, 14)
 TEXT = {KLAR: "klar", LAST: "datorns skärm är låst", INGEN_KABEL: "den virtuella ljudkabeln saknas",
         INGEN_WISPR: "Wispr Flow är inte igång", UPPTAGEN: "datorn är upptagen (en tangent hålls nere?)",
-        TIDSGRANS: "tidsgränsen nådd", TAPPAD: "kontakten bröts", FEL: "ljud- eller tangentfel"}
+        TIDSGRANS: "tidsgränsen nådd", TAPPAD: "kontakten bröts", FEL: "ljud- eller tangentfel",
+        FEL_MIKROFON: "Wispr lyssnar på en annan mikrofon än ljudkabeln, välj CABLE Output i Wispr"}
 
 
 class Dator:
     """Det som dikteringen rör på datorn. Testerna byter ut den mot en simulering."""
 
-    def __init__(self, koder):
-        self.tangenter = win.Kortkommando(koder)
+    def __init__(self, genvagar, ljudsystem):
+        self.genvagar = genvagar
+        self.tangenter = win.Kortkommando(genvagar.koder["ptt"])
+        self.lens = win.Kortkommando(genvagar.koder["lens"])
         self.mick = win.WisprMick()
+        self.ljudsystem = ljudsystem
+
+    def kortkommando(self, lage):
+        return self.lens if lage == SKARMEN else self.tangenter
+
+    def stang(self):
+        for k in (self.tangenter, self.lens):
+            k.stang()
+
+    def _folj_wispr(self):
+        self.genvagar.las(genast=True)
+        self.tangenter.byt(self.genvagar.koder["ptt"])
+        self.lens.byt(self.genvagar.koder["lens"])
+
+    def fel_mikrofon(self):
+        return mikrofon.wispr_har_fel_mikrofon(self.ljudsystem.mikrofoner())
 
     def hinder(self):
         """Koden för det som stoppar en diktering just nu, eller None."""
@@ -34,8 +58,9 @@ class Dator:
             return INGEN_WISPR
         if win.hitta_kabel() is None:
             return INGEN_KABEL
-        if self.tangenter.nere or win.modifierare_nere():
+        if self.tangenter.nere or self.lens.nere or win.modifierare_nere():
             return UPPTAGEN
+        self._folj_wispr()
         return None
 
     def ljud(self):
@@ -55,14 +80,17 @@ class Dikterare:
         self.dator, self.logg = dator, logg
         self._upptagen = threading.Lock()
 
-    def starta(self, svara):
+    def upptagen(self):
+        return self._upptagen.locked()
+
+    def starta(self, svara, lage=DIKTERA):
         """Startar en diktering och returnerar den, eller en hinderkod."""
         if not self._upptagen.acquire(blocking=False):
             return UPPTAGEN
         try:
             hinder = self.dator.hinder()
             if hinder is None:
-                d = Diktering(self, svara)
+                d = Diktering(self, svara, lage)
                 d.start()
                 return d
         except Exception:
@@ -76,9 +104,10 @@ class Dikterare:
 
 
 class Diktering(threading.Thread):
-    def __init__(self, agare, svara):
+    def __init__(self, agare, svara, lage):
         super().__init__(name="diktering", daemon=True)
         self.agare, self.dator, self.svara = agare, agare.dator, svara
+        self.tangenter = self.dator.kortkommando(lage)
         self.ko = queue.Queue(maxsize=400)  # 8 s; fylls den är något fel och dikteringen avbryts
         self.slut = threading.Event()
         self.orsak = KLAR
@@ -114,7 +143,7 @@ class Diktering(threading.Thread):
         finally:
             self.slut.set()
             try:
-                self.dator.tangenter.slapp()
+                self.tangenter.slapp()
             finally:
                 if ljud is not None:
                     ljud.stang()
@@ -125,21 +154,21 @@ class Diktering(threading.Thread):
 
     def _avsluta_och_svara(self):
         """Windows tar inte emot tangenter medan skärmen är låst. Då väntar nästa diktering tills de har släppts."""
-        if not self.dator.tangenter.nere:
+        if not self.tangenter.nere:
             self.agare.avslutad()
             self.svara(self.orsak)
             return
         self.svara(self.orsak)
         self.agare.logg("Tangenterna släpps så snart skärmen är upplåst.")
-        while self.dator.tangenter.nere:
+        while self.tangenter.nere:
             time.sleep(0.2)
-            self.dator.tangenter.slapp()
+            self.tangenter.slapp()
         self.agare.avslutad()
 
     def _kor(self, ljud):
         _, _, fore = self.dator.mick.lage()
         t0 = time.monotonic()
-        self.dator.tangenter.tryck()
+        self.tangenter.tryck()
         self._vanta_pa_wispr(t0, fore)
         senast, last_koll = time.monotonic(), 0.0
         while True:
@@ -166,6 +195,8 @@ class Diktering(threading.Thread):
         while ljud.kvar() > 0 and time.monotonic() < grans and not self.dator.skarmen_last():
             time.sleep(0.02)
         time.sleep(EFTERSLAP)
+        if self.orsak == KLAR and self.dator.fel_mikrofon():   # medan Wispr fortfarande lyssnar
+            self.orsak = FEL_MIKROFON
 
     def _vanta_pa_wispr(self, t0, fore):
         """Låter Wispr öppna mikrofonen. Ljudet väntar i kön under tiden."""

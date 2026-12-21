@@ -1,9 +1,10 @@
 # Klockmick
 
 Use a Galaxy Watch as the microphone for [Wispr Flow](https://wisprflow.ai) on a Windows PC. Hold the button on the
-watch, talk, let go. Wispr types the text where your cursor is.
+watch, talk, let go. Wispr types the text where your cursor is. The same button can ask Wispr Lens about your screen, save
+a note or talk to a local assistant, and one tap mutes the PC's microphone.
 
-I built it to dictate away from the laptop without sending my voice unencrypted across the wifi. It has two parts: a watch app in plain Java (29 kB, no Gradle, no libraries) and a
+I built it to dictate away from the laptop without sending my voice unencrypted across the wifi. It has two parts: a watch app in plain Java (44 kB, no Gradle, no libraries) and a
 receiver in Python that uses nothing outside the standard library once the watch is paired.
 
 The app, the code comments and the prompts are in Swedish. The Swedish user guide is [LÄS MIG.md](L%C3%84S%20MIG.md).
@@ -12,6 +13,7 @@ This README covers the same ground in English.
 ## Contents
 
 - [How it works](#how-it-works)
+- [The five modes](#the-five-modes)
 - [Requirements](#requirements)
 - [Setup](#setup)
 - [Daily use](#daily-use)
@@ -41,6 +43,26 @@ flowchart LR
    that Wispr has opened the microphone. Your first words wait in a queue meanwhile.
 4. It plays your voice into the virtual cable in real time.
 5. You let go. The receiver plays the rest of the queue, releases the shortcut and the watch shows **Skickat** (sent).
+
+## The five modes
+
+Tap one of the five icons under the button, or turn the bezel.
+
+| Mode | On the watch | On the PC |
+|---|---|---|
+| Dictate | Hold and talk | Wispr types where the cursor is. On a locked PC the dictation becomes a note. |
+| Screen | Hold and ask | The receiver holds down Wispr's Lens shortcut, and Lens answers about what is on the screen. |
+| Note | Hold and talk | The text is added to one Markdown file per day. Works on a locked PC. |
+| HK-47 | Hold and ask, then confirm the text | The question goes to my own assistant, and the watch shows and reads out the answer. |
+| PC microphone | Tap | Mutes or unmutes every physical microphone on the PC. The watch shows which one it is. |
+
+HK-47 is a private server on `127.0.0.1` that turns speech into text, answers questions and reads the answers out loud. It is not
+in this repository. Without it, the HK-47 mode says so and notes wait as encrypted audio. `pc/hk47.py` is about a hundred
+lines, so you can point it at an assistant of your own.
+
+**Both microphones.** Wispr listens to one microphone, and here that is the virtual cable. When you press Wispr's shortcut on the
+keyboard, the receiver opens the PC's own microphone and passes it into the cable. It opened in 21 to
+37 ms in my tests, and in 170 to 644 ms over 13 dictations in daily use.
 
 ## Requirements
 
@@ -72,12 +94,16 @@ on 5 GHz my PC never got an answer from the watch, and moving the PC to 2.4 GHz 
 
 ## Daily use
 
-1. Double-click `Starta Klockmick.cmd` and leave the window open.
-2. Put the cursor where you want the text.
-3. Open Klockmick on the watch. Hold the button until the watch vibrates, talk, and let go.
+The receiver starts with Windows and sits as an icon in the notification area. The first time, double-click
+`Starta Klockmick.cmd`.
 
-One dictation can last just under two minutes. To dictate with the PC's own microphone, switch microphone in Wispr and
-switch back afterwards.
+1. Put the cursor where you want the text.
+2. Open Klockmick on the watch. Hold the button until the watch vibrates, talk, and let go.
+
+One dictation can last just under two minutes. The icon's menu has the microphone switch, the notes, the log, pause, autostart and a
+check that everything is in place.
+
+When the PC has a newer version of the watch app, the watch offers to install it. That needs no developer settings.
 
 ## Security
 
@@ -91,7 +117,11 @@ switch back afterwards.
 | The microphone stays on | It is open only while you hold the button, for two minutes at most. The dictation ends when the screen turns off. |
 | Text lands on a locked PC | The receiver refuses to start, or stops, when the screen is locked. |
 | Your voice comes out of the speakers | The receiver plays only into devices it recognises as virtual cables. |
-| Audio is kept | Neither side writes audio to disk. If the connection drops, the dictation is over. |
+| Audio is kept | Dictations are never written to disk. A note is saved as audio only when it can't be turned into text at once. It is then encrypted with DPAPI and deleted after the text is written. |
+| The PC's microphone is opened behind your back | The receiver opens it only while Wispr's shortcut is down or Wispr is listening, and plays it only into the cable. |
+| The PC's microphone stays muted after a crash | The receiver remembers which microphones it muted and unmutes them at the next start. |
+| A question is sent by mistake | Nothing goes to HK-47 until you have read the text on the watch and confirmed it. |
+| A fake update | The watch downloads only from the paired PC and compares a SHA-256. Android accepts only an app signed with the same key. |
 
 The PC's private key is encrypted with a random password, and that password is protected by Windows DPAPI for your user
 account. Keys and pairing live in `~/.klockmick`, outside this folder.
@@ -109,13 +139,24 @@ TCP port 47810 carries the session. Every frame is one type byte, a two-byte len
 
 | Type | Direction | Meaning |
 |---|---|---|
-| `0x01` | Watch to PC | Start a dictation |
+| `0x01` | Watch to PC | Start recording, with the mode as an optional byte |
 | `0x02` | Watch to PC | 640 bytes of audio, 20 ms of 16-bit PCM |
 | `0x03` | Watch to PC | Stop |
 | `0x05` | Watch to PC | Ping, every two seconds |
+| `0x06` | Watch to PC | Hello, with the app's version |
+| `0x07` | Watch to PC | Microphone on or off |
+| `0x08`, `0x09`, `0x0B` | Watch to PC | Send, discard or read out the HK-47 text with this number |
+| `0x0A` | Watch to PC | Ask for an app version |
 | `0x10` | PC to watch | Welcome, sent once the watch's key is verified |
 | `0x11` | PC to watch | Pong |
-| `0x13` | PC to watch | Result: sent, locked, no cable, no Wispr, busy, time limit, connection lost or error |
+| `0x13` | PC to watch | Result: sent, locked, no cable, no Wispr, busy, time limit, connection lost, error and a few more |
+| `0x14` | PC to watch | State: locked, microphone, HK-47, offered app version |
+| `0x15` | PC to watch | HK-47 text: what it heard, waiting, answer or error |
+| `0x16` | PC to watch | The answer as MP3, in pieces |
+| `0x17`, `0x18` | PC to watch | App size and SHA-256, then the app in pieces |
+
+The PC sends `0x14` and up only to a watch that has said hello, so version 1.0 of the watch app still works. Version 1.1 of the
+watch app needs the 1.1 receiver, so update the PC first.
 
 The receiver closes the connection on an unknown type, a wrong length, or audio that arrives faster than real time.
 
@@ -127,9 +168,11 @@ to pass the TLS check.
 
 | Command | What it does |
 |---|---|
-| `python pc\klockmick.py` | Starts the receiver |
+| `pythonw pc\klockmick.py bakgrund` | Starts the receiver as an icon |
+| `python pc\klockmick.py` | Starts it in the window, with the log on screen. If you log out of Windows with the microphones muted, this mode unmutes them at the next start |
+| `python pc\klockmick.py autostart` | Starts it with Windows. `autostart av` turns that off |
 | `python pc\klockmick.py installera` | Installs the watch app and pairs it |
-| `python pc\klockmick.py kontroll` | Checks Wispr, shortcut, cable, pairing and network. Presses no keys |
+| `python pc\klockmick.py kontroll` | Checks Wispr, shortcut, cable, microphones, HK-47, pairing and network. Presses no keys |
 | `python pc\klockmick.py nät` | Approves the network you are on |
 | `python pc\klockmick.py glöm` | Deletes the pairing, the PC's keys and the approved networks |
 
@@ -152,9 +195,9 @@ The tests need `pytest` and `cryptography`:
 python -m pytest test
 ```
 
-59 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
-relay that flips a byte, a slow handshake, malformed frames, a screen that locks mid-sentence and a lost connection. They
-press no keys and open no microphone. The watch app has no unit tests.
+139 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
+relay that flips a byte, a slow handshake, malformed frames, a screen that locks mid-sentence, a lost connection, a crash
+with the microphone muted and an assistant that never answers. They press no keys and open no microphone. The watch app has no unit tests.
 
 ## Project layout
 
@@ -163,7 +206,13 @@ press no keys and open no microphone. The watch app has no unit tests.
 | `pc/klockmick.py` | Entry point and commands |
 | `pc/server.py` | TLS server, frame parser and discovery replies |
 | `pc/diktering.py` | One dictation: shortcut down, audio out, shortcut up |
-| `pc/win.py` | Windows calls through `ctypes`: keys, audio out, lock state, DPAPI |
+| `pc/mottagare.py`, `pc/ikon.py`, `pc/autostart.py` | The running receiver, its icon and menu, start with Windows |
+| `pc/nav.py` | Sends each mode to the right place and tells the watch how the PC is doing |
+| `pc/genomslapp.py` | Passes the PC's microphone into the cable |
+| `pc/mikrofon.py`, `pc/com.py` | Mutes microphones through Core Audio, with COM through `ctypes` |
+| `pc/hk47.py`, `pc/anteckningar.py` | The assistant client and the notes |
+| `pc/uppdatering.py` | The app version the PC offers the watch |
+| `pc/win.py` | Windows calls through `ctypes`: keys, audio, lock state, DPAPI |
 | `pc/natverk.py` | Network approval and signed discovery |
 | `pc/identitet.py` | Keys, certificates and pairing |
 | `pc/installera.py` | Guided installation over adb |
@@ -174,8 +223,10 @@ press no keys and open no microphone. The watch app has no unit tests.
 
 - Works since 20 December 2026 on my own setup: Windows 11, Galaxy Watch8, Wispr Flow and VB-CABLE.
 - Windows only.
-- Wispr listens to one microphone at a time, so you switch by hand between the watch and the PC's microphone.
-- Klockmick has to be open on the watch, and the receiver window has to be open on the PC.
+- Version 1.1 has been on my watch since 21 December 2026, and dictation works there. The other four modes and the update
+  from the watch have so far run only in an Android emulator and in the tests.
+- Klockmick has to be open on the watch.
+- Passing the PC's microphone to Wispr requires a running receiver. Quit it, and Wispr only hears the watch.
 
 The idea comes from [WristMic](https://github.com/deeeeeboy415/wristmic) (MIT). The code here is written from scratch.
 Klockmick has no connection to Wispr, Samsung or VB-Audio.

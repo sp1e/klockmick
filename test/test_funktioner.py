@@ -1,0 +1,417 @@
+"""Prov av lägena på klockan (skärmen, anteckning, HK-47, mikrofonen, uppdatering) över riktig TLS på 127.0.0.1."""
+import hashlib
+import json
+import struct
+import threading
+import time
+
+import pytest
+
+from hjalp import CTRL, RUTA, WIN, ansluten, ny_klocka, vanta
+
+import anteckningar  # noqa: I100
+import diktering
+import nav as navet
+import server as srv
+import uppdatering
+
+ALT = 0xA4
+
+
+def stangd(k):
+    try:
+        while True:
+            k.las(3)
+    except (ConnectionError, OSError):
+        return True
+
+
+# ---- skärmen
+
+def test_skarmen_haller_lens(miljo, klockcert):
+    dator, _, port, _ = miljo
+    k = ansluten(port, klockcert)
+    k.prata(20, lage=bytes([diktering.SKARMEN]))
+    k.skicka(srv.STOPP)
+    assert k.resultat() == diktering.KLAR
+    assert [h for h in dator.handelser if h[0] == "ner"] == [("ner", CTRL), ("ner", ALT), ("ner", WIN)]
+    assert [h for h in dator.handelser if h[0] == "upp"] == [("upp", CTRL), ("upp", ALT), ("upp", WIN)]
+
+
+def test_okant_lage_stanger(miljo, klockcert):
+    k = ansluten(miljo[2], klockcert)
+    k.skicka(srv.START, b"\x04")
+    assert stangd(k)
+
+
+def test_fel_mikrofon_i_wispr_syns(miljo, klockcert):
+    dator, _, port, _ = miljo
+    dator.felmick = True
+    k = ansluten(port, klockcert)
+    k.prata(10)
+    k.skicka(srv.STOPP)
+    assert k.resultat() == diktering.FEL_MIKROFON
+
+
+# ---- hej och läget
+
+def test_gammal_klocka_far_inget_nytt(miljo, klockcert):
+    _, sv, port, _ = miljo
+    k = ansluten(port, klockcert)
+    sv.nav.mikrofonen(False)
+    for _ in range(8):
+        k.skicka(srv.PING)
+        assert k.las() == (srv.PONG, b"")
+        time.sleep(0.1)
+
+
+@pytest.mark.parametrize("typ, data", [(srv.MIK, b"\x00"), (srv.HK_SKICKA, b"\0\1"), (srv.HK_KASTA, b"\0\1"),
+                                       (srv.HAMTA, bytes(4)), (srv.HK_TALA, b"\0\1")])
+def test_nytt_kraver_hej(miljo, klockcert, typ, data):
+    k = ansluten(miljo[2], klockcert)
+    k.skicka(typ, data)
+    assert stangd(k)
+
+
+def test_laget_foljer_datorn(miljo, klockcert):
+    dator, _, port, _ = miljo
+    k, lage = ny_klocka(port, klockcert)
+    assert lage[0] == navet.MIK_FINNS | navet.MIK_HORS | navet.HK_IGANG
+    dator.last = True
+    k.skicka(srv.PING)
+    assert k.nasta(srv.LAGE)[0] & navet.LAST
+    dator.last = False
+    k.skicka(srv.PING)
+    assert not k.nasta(srv.LAGE)[0] & navet.LAST
+
+
+# ---- mikrofonknappen
+
+def test_mikrofonen_av_och_pa(miljo, klockcert):
+    _, sv, port, _ = miljo
+    ljud = sv.nav.knapp.ljud
+    k, _ = ny_klocka(port, klockcert)
+    k.skicka(srv.MIK, b"\x00")
+    assert not k.nasta(srv.LAGE)[0] & navet.MIK_HORS
+    assert [av for _, av, _ in ljud.enheter.values()] == [True, True, False]   # kabeln rörs aldrig
+    k.skicka(srv.MIK, b"\x01")
+    assert k.nasta(srv.LAGE)[0] & navet.MIK_HORS
+    assert not any(av for _, av, _ in ljud.enheter.values())
+
+
+def test_mikrofonen_ar_av_fast_klockan_forsvinner(miljo, klockcert):
+    _, sv, port, _ = miljo
+    k, _ = ny_klocka(port, klockcert)
+    k.skicka(srv.MIK, b"\x00")
+    k.nasta(srv.LAGE)
+    k.s.close()
+    assert vanta(lambda: sv.nav.anslutning is None)
+    assert sv.nav.knapp.av
+    k, lage = ny_klocka(port, klockcert)
+    assert not lage[0] & navet.MIK_HORS
+    sv.nav.knapp.aterstall()
+
+
+# ---- anteckningar
+
+@pytest.fixture
+def mappar(tmp_path, monkeypatch):
+    monkeypatch.setattr(anteckningar, "MAPP", tmp_path / "klara")
+    monkeypatch.setattr(anteckningar, "VANTAR", tmp_path / "vantar")
+    return tmp_path
+
+
+def _anteckna(k, rutor=30):
+    k.prata(rutor, lage=bytes([diktering.ANTECKNA]))
+    k.skicka(srv.STOPP)
+    return k.resultat()
+
+
+def test_anteckning_pa_last_dator(miljo, klockcert, mappar):
+    dator, sv, port, logg = miljo
+    dator.last = True
+    sv.nav.hk.hor = "Ring bygget\nimorgon åtta"
+    assert _anteckna(ansluten(port, klockcert)) == diktering.ANTECKNAT
+    fil, = (mappar / "klara").glob("*.md")
+    assert fil.read_text("utf-8").splitlines()[-1].endswith("** Ring bygget imorgon åtta")
+    assert not dator.handelser, "en anteckning ska aldrig röra tangenterna"
+    assert "bygget" not in "".join(logg), "innehållet ska inte hamna i loggen"
+
+
+def test_anteckning_vantar_pa_tolken(miljo, klockcert, mappar):
+    _, sv, port, _ = miljo
+    sv.nav.hk.pa, sv.nav.hk.hor = False, "Köp kaffe"
+    assert _anteckna(ansluten(port, klockcert)) == diktering.SENARE
+    fil, = (mappar / "vantar").glob("*.bin")
+    assert RUTA not in fil.read_bytes(), "ljudet ska vara krypterat"
+    assert sv.nav.anteckningar.skriv_ut_vantande() == 0 and fil.exists()
+    sv.nav.hk.pa = True
+    assert sv.nav.anteckningar.skriv_ut_vantande() == 1 and not fil.exists()
+    assert "Köp kaffe" in next((mappar / "klara").glob("*.md")).read_text("utf-8")
+
+
+def test_anteckningen_overlever_tappad_kontakt(miljo, klockcert, mappar):
+    k = ansluten(miljo[2], klockcert)
+    k.prata(30, lage=bytes([diktering.ANTECKNA]))
+    k.s.close()
+    assert vanta(lambda: list((mappar / "klara").glob("*.md")))
+
+
+def test_tyst_och_kort_anteckning(miljo, klockcert, mappar):
+    _, sv, port, _ = miljo
+    k = ansluten(port, klockcert)
+    assert _anteckna(k, 5) == diktering.TYST
+    sv.nav.hk.hor = ""
+    assert _anteckna(k) == diktering.TYST
+    assert not (mappar / "klara").exists()
+
+
+def test_anteckning_som_inte_gar_att_spara(miljo, klockcert, mappar):
+    (mappar / "klara").write_text("en fil där mappen skulle ligga")
+    assert _anteckna(ansluten(miljo[2], klockcert)) == diktering.EJ_SPARAD
+
+
+# ---- HK-47
+
+def _fraga(k):
+    k.prata(30, lage=bytes([diktering.HK]))
+    k.skicka(srv.STOPP)
+    return k.text(navet.HORDE)
+
+
+def test_hk47_hela_vagen(miljo, klockcert):
+    dator, sv, port, logg = miljo
+    hk = sv.nav.hk
+    k, _ = ny_klocka(port, klockcert)
+    nr, text = _fraga(k)
+    assert text == "Hur går det?" and k.resultat() == diktering.KLAR
+    time.sleep(0.2)
+    assert hk.fragor == [], "inget skickas utan bekräftelse"
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    assert k.text(navet.VANTAR)[0] == nr
+    assert k.text(navet.SVAR) == (nr, "Utmärkt, Mästare.")
+    assert hk.fragor == ["Hur går det?"] and not dator.handelser
+    assert "Hur går det" not in "".join(logg) and "Utmärkt" not in "".join(logg)
+
+
+def _rost(k, nr):
+    """Delarna av rösten fram till den tomma som avslutar."""
+    k.skicka(srv.HK_TALA, struct.pack(">H", nr))
+    delar, del_ = [], b""
+    while True:
+        data = k.nasta(srv.HK_LJUD)
+        assert int.from_bytes(data[:2], "big") == nr
+        if len(data) == 3:
+            return delar
+        del_ += data[3:]
+        if data[2]:
+            delar, del_ = delar + [del_], b""
+
+
+def test_rosten_hamtas_nar_klockan_ber_om_den(miljo, klockcert):
+    _, sv, port, _ = miljo
+    hk = sv.nav.hk
+    hk.delar = lambda text: ["a" * 700, "b" * 400, "c" * 400]   # den sista är längre än det som läses upp
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_TALA, struct.pack(">H", nr))   # det finns inget svar att läsa än
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    k.text(navet.SVAR)
+    time.sleep(0.2)
+    assert hk.inlasta == 0, "rösten kostar tecken och hämtas bara på begäran"
+    assert _rost(k, nr) == [hk.mp3] * 2
+    assert _rost(k, nr) == [hk.mp3] * 2 and hk.inlasta == 2
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    k.text(navet.SVAR)
+    hk.pa = False
+    hk.delar = lambda text: hk._kolla()
+    assert _rost(k, nr) == [], "utan röst får klockan veta att inget kommer"
+
+
+def test_rosten_till_ett_nytt_svar_kommer_fast_en_gammal_lases_in(miljo, klockcert):
+    _, sv, port, _ = miljo
+    hk, oppna = sv.nav.hk, threading.Event()
+    riktig = hk.tal
+
+    def tal(text):
+        oppna.wait(5)
+        return riktig(text) + text[:1].encode()
+    hk.tal = tal
+    k, _ = ny_klocka(port, klockcert)
+    for svar in ("Första", "Andra"):
+        hk.svaret = svar
+        nr, _ = _fraga(k)
+        k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+        k.text(navet.SVAR)
+        k.skicka(srv.HK_TALA, struct.pack(">H", nr))
+    time.sleep(0.2)
+    oppna.set()
+    data = b""
+    while True:
+        bit = k.nasta(srv.HK_LJUD)
+        assert int.from_bytes(bit[:2], "big") == nr, "ljudet till det gamla svaret ska inte skickas"
+        if len(bit) == 3:
+            break
+        data += bit[3:]
+    assert data == hk.mp3 + b"A"
+
+
+def test_rosten_borjar_om_fran_borjan(miljo, klockcert):
+    """Klockan ber om rösten igen medan den andra delen läses in: den första ska komma en gång till."""
+    _, sv, port, _ = miljo
+    hk, oppna = sv.nav.hk, threading.Event()
+    hk.delar = lambda text: ["a", "b"]
+    hk.tal = lambda text: (text == "a" or oppna.wait(5)) and text.encode()
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    k.text(navet.SVAR)
+    for _ in range(2):
+        k.skicka(srv.HK_TALA, struct.pack(">H", nr))
+    threading.Timer(0.3, oppna.set).start()
+    assert [k.nasta(srv.HK_LJUD)[3:] for _ in range(4)] == [b"a", b"a", b"b", b""]
+
+
+def test_tolkningarna_ar_begransade(miljo, klockcert):
+    _, sv, port, _ = miljo
+    oppna, antal = threading.Event(), []
+    sv.nav.hk.tolka = lambda pcm: antal.append(1) or oppna.wait(5) and "hej"
+    k = ansluten(port, klockcert)
+    for _ in range(navet.MAX_TOLKNINGAR + 2):
+        k.prata(14, lage=bytes([diktering.HK]))
+        k.skicka(srv.STOPP)
+    assert [k.resultat() for _ in range(2)] == [diktering.UPPTAGEN] * 2
+    assert len(antal) == navet.MAX_TOLKNINGAR
+    oppna.set()
+    assert [k.resultat() for _ in range(3)] == [diktering.KLAR] * 3
+    assert vanta(lambda: sv.nav._tolkningar == 0)
+    k.prata(5, lage=bytes([diktering.HK]))
+    k.skicka(srv.STOPP)
+    assert k.resultat() == diktering.TYST, "för kort för att vara tal"
+
+
+def test_bara_den_visade_texten_skickas_en_gang(miljo, klockcert):
+    _, sv, port, _ = miljo
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr + 1))
+    for _ in range(3):
+        k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    k.text(navet.SVAR)
+    time.sleep(0.2)
+    assert len(sv.nav.hk.fragor) == 1
+
+
+def test_angrad_fraga_skickas_aldrig(miljo, klockcert):
+    _, sv, port, _ = miljo
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_KASTA, struct.pack(">H", nr))
+    k.text(navet.TOM)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    time.sleep(0.3)
+    assert sv.nav.hk.fragor == []
+
+
+def test_svaret_vantar_pa_klockan(miljo, klockcert):
+    _, sv, port, _ = miljo
+    sv.nav.hk.paus = 0.6
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    k.text(navet.VANTAR)
+    k.s.close()
+    assert vanta(lambda: sv.nav.samtal.slag == navet.SVAR)
+    k = ansluten(port, klockcert)
+    k.skicka(srv.HEJ, (2).to_bytes(4, "big"))
+    assert k.text(navet.SVAR) == (nr, "Utmärkt, Mästare.")
+
+
+def test_ny_fraga_gar_fore_gammalt_svar(miljo, klockcert):
+    _, sv, port, _ = miljo
+    sv.nav.hk.paus = 0.8
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    nr2, _ = _fraga(k)
+    time.sleep(1.2)
+    assert nr2 != nr and sv.nav.samtal.slag == navet.HORDE
+
+
+def test_hk47_ar_borta(miljo, klockcert):
+    _, sv, port, _ = miljo
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    sv.nav.hk.pa = False
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    assert k.text(navet.HK_FEL) == (nr, "HK-47 är inte igång")
+    k.skicka(srv.START, bytes([diktering.HK]))
+    assert k.resultat() == diktering.INGEN_HK
+
+
+def test_gammalt_svar_visas_inte(miljo, klockcert, monkeypatch):
+    _, sv, port, _ = miljo
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    k.text(navet.SVAR)
+    k.s.close()
+    monkeypatch.setattr(navet, "GAMMAL", 0)
+    time.sleep(0.05)
+    k = ansluten(port, klockcert)
+    k.skicka(srv.HEJ, (2).to_bytes(4, "big"))
+    assert k.nasta(srv.HK_TEXT)[0] == navet.TOM
+
+
+def test_lang_text_kapas_mellan_tecken(miljo, klockcert):
+    _, sv, port, _ = miljo
+    sv.nav.hk.svaret = "å" * 9000
+    k, _ = ny_klocka(port, klockcert)
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    assert k.text(navet.SVAR)[1] == "å" * (navet.MAX_TEXT // 2)
+
+
+# ---- uppdatering av klockappen
+
+@pytest.fixture
+def paket(tmp_path, monkeypatch):
+    apk = bytes(range(256)) * 200
+    monkeypatch.setattr(uppdatering, "APK", tmp_path / "a.apk")
+    monkeypatch.setattr(uppdatering, "BESKRIVNING", tmp_path / "a.json")
+    uppdatering.APK.write_bytes(apk)
+    uppdatering.BESKRIVNING.write_text(json.dumps({"version": 7, "sha256": hashlib.sha256(apk).hexdigest()}))
+    return apk
+
+
+def _hamta(k, version):
+    k.skicka(srv.HAMTA, struct.pack(">I", version))
+    ver, storlek = struct.unpack(">II", (svar := k.nasta(srv.APP))[:8])
+    data = b""
+    while len(data) < storlek:
+        data += k.nasta(srv.APP_BIT)
+    return ver, data, svar[8:]
+
+
+def test_klockan_hamtar_appen(miljo, klockcert, paket):
+    k, lage = ny_klocka(miljo[2], klockcert)
+    assert int.from_bytes(lage[1:], "big") == 7
+    assert _hamta(k, 7) == (7, paket, hashlib.sha256(paket).digest())
+    assert _hamta(k, 8) == (0, b"", bytes(32))
+
+
+def test_hamtningar_ar_begransade(miljo, klockcert, paket):
+    k, _ = ny_klocka(miljo[2], klockcert)
+    assert [_hamta(k, 7)[0] for _ in range(5)] == [7, 7, 7, 0, 0]
+
+
+def test_andrad_app_erbjuds_inte(miljo, klockcert, paket):
+    uppdatering.APK.write_bytes(paket + b"x")
+    k, lage = ny_klocka(miljo[2], klockcert)
+    assert lage[1:] == bytes(4) and _hamta(k, 7)[0] == 0
+
+
+def test_appen_i_mappen_stammer():
+    """Den app som ligger i repot ska gå att erbjuda."""
+    assert uppdatering.version() >= 2

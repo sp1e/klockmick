@@ -2,165 +2,31 @@
 
     python -m pytest test
 """
-import datetime
 import hashlib
 import hmac
 import os
-import random
 import re
 import socket
 import ssl
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
-os.environ["KLOCKMICK_MAPP"] = tempfile.mkdtemp(prefix="klockmick-test-")
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hjalp import CTRL, ROT, RUTA, WIN, Klocka, ansluten, nekas, nytt_cert, vanta
+from simulering import LOKALT, LatsasDator, latsasnav
 
-from cryptography import x509  # noqa: E402
-from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
-from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
-from cryptography.x509.oid import NameOID  # noqa: E402
-
-from simulering import LOKALT, LatsasDator  # noqa: E402
-
-import diktering  # noqa: E402
-import identitet  # noqa: E402
-import installera  # noqa: E402
-import klockmick  # noqa: E402
-import natverk  # noqa: E402
-import server as srv  # noqa: E402
-import win  # noqa: E402
-
-ROT = Path(__file__).resolve().parent.parent
-RUTA = b"\x11\x22" * 320
-CTRL, WIN = 0xA2, 0x5B
-
-
-def nytt_cert(mapp, namn, utfardare=None):
-    """(certfil, nyckelfil, der, nyckel, cert). Självsignerat, eller utfärdat av ett annat certifikat."""
-    nyckel = ec.generate_private_key(ec.SECP256R1())
-    n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, namn)])
-    cert = (x509.CertificateBuilder().subject_name(n).issuer_name(utfardare[4].subject if utfardare else n)
-            .public_key(nyckel.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(datetime.datetime(2020, 1, 1)).not_valid_after(datetime.datetime(2049, 1, 1))
-            .sign(utfardare[3] if utfardare else nyckel, hashes.SHA256()))
-    c, k = mapp / (namn + ".crt"), mapp / (namn + ".key")
-    c.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    k.write_bytes(nyckel.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                       serialization.NoEncryption()))
-    return c, k, cert.public_bytes(serialization.Encoding.DER), nyckel, cert
-
-
-class Klocka:
-    """Samma beteende som Lank.java: kontrollerar datorns certifikat byte för byte."""
-
-    def __init__(self, port, cert=None, version=None):
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
-        if version:
-            ctx.maximum_version = version
-        if cert:
-            ctx.load_cert_chain(cert[0], cert[1])
-        self.s = ctx.wrap_socket(socket.create_connection(("127.0.0.1", port), timeout=5))
-        if self.s.getpeercert(True) != identitet.dator_der():
-            self.s.close()
-            raise ssl.SSLError("inte den parkopplade datorn")
-
-    def skicka(self, typ, data=b""):
-        self.s.sendall(struct.pack(">BH", typ, len(data)) + data)
-
-    def las(self, tid=5):
-        self.s.settimeout(tid)
-        h = b""
-        while len(h) < 3:
-            d = self.s.recv(3 - len(h))
-            if not d:
-                raise ConnectionError("stängd")
-            h += d
-        typ, n = struct.unpack(">BH", h)
-        return typ, self.s.recv(n) if n else b""
-
-    def prata(self, rutor, paus=0.0):
-        self.skicka(srv.START)
-        for _ in range(rutor):
-            self.skicka(srv.LJUD, RUTA)
-            time.sleep(paus)
-
-    def resultat(self, tid=8):
-        while True:
-            typ, data = self.las(tid)
-            if typ == srv.RESULTAT:
-                return data[0]
-
-
-@pytest.fixture(scope="session")
-def mapp():
-    return Path(os.environ["KLOCKMICK_MAPP"])
-
-
-@pytest.fixture(scope="session")
-def klockcert(mapp):
-    identitet.skapa()
-    cert = nytt_cert(mapp, "klocka")
-    identitet.spara_klocka(cert[2])
-    return cert
-
-
-def ledig_port():
-    """En TCP-port vars grannport också går att öppna för UDP. Windows reserverar egna portintervall."""
-    for port in random.sample(range(47820, 47950, 2), 65):   # slumpad ordning, så att två testkörningar inte krockar
-        with socket.socket() as tcp, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
-            try:
-                for s, p in ((tcp, port), (udp, port + 1)):
-                    s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                    s.bind(("127.0.0.1", p))
-            except OSError:
-                continue
-            return port
-    raise RuntimeError("ingen ledig port mellan 47820 och 47950")
-
-
-@pytest.fixture
-def miljo(klockcert):
-    """(dator, server, port, loggrader)"""
-    dator, logg = LatsasDator(), []
-    port = ledig_port()
-    sv = srv.Server(identitet.tls_server(), identitet.klocka_der(), identitet.soknyckel(),
-                    diktering.Dikterare(dator, logg.append), logg.append, port)
-    sv.oppna(LOKALT)
-    yield dator, sv, port, logg
-    sv.stang()
-    vanta(lambda: not dator.tangenter.nere)
-    assert not dator.tangenter.nere, "en tangent fastnade"
-
-
-def vanta(villkor, tid=6.0):
-    slut = time.monotonic() + tid
-    while not villkor() and time.monotonic() < slut:
-        time.sleep(0.02)
-    return villkor()
-
-
-def ansluten(port, cert):
-    k = Klocka(port, cert)
-    assert k.las() == (srv.VALKOMMEN, b"")
-    return k
-
-
-def nekas(port, cert=None, version=None):
-    """Sant om servern stänger utan att någonsin säga välkommen."""
-    try:
-        Klocka(port, cert, version).las()
-    except (ssl.SSLError, ConnectionError, OSError):
-        return True
-    return False
+import diktering  # noqa: I100
+import identitet
+import installera
+import klockmick  # noqa: F401  (startprogrammet ska gå att läsa in)
+import mottagare
+import natverk
+import server as srv
+import win
 
 
 # ------------------------------------------------------------ en vanlig diktering
@@ -455,7 +321,7 @@ def test_misslyckat_slapp_provas_igen():
 def test_fel_subnat_nekas(klockcert):
     logg = []
     sv = srv.Server(identitet.tls_server(), identitet.klocka_der(), identitet.soknyckel(),
-                    diktering.Dikterare(LatsasDator(), logg.append), logg.append, 47950)
+                    latsasnav(LatsasDator(), logg.append), logg.append, 47950)
     sv.oppna(natverk.Nat("127.0.0.1", 30, "test"))   # 127.0.0.0/30
     try:
         s = socket.socket()
@@ -538,16 +404,10 @@ def test_ny_parkoppling_medan_mottagaren_kor(egen_mapp, monkeypatch):
     gammal, ny = nytt_cert(egen_mapp, "gammal"), nytt_cert(egen_mapp, "ny")
     identitet.spara_klocka(gammal[2])
     monkeypatch.setattr(identitet, "PORT", 47960)
-    monkeypatch.setattr(klockmick, "valj_nat", lambda: LOKALT)
-    monkeypatch.setattr(klockmick.time, "sleep", lambda s, riktig=time.sleep: riktig(min(s, 0.05)))
-    dikterare = diktering.Dikterare(LatsasDator(), lambda t: None)
-
-    def mottagare():
-        for _ in range(2):
-            klockmick.ta_emot(dikterare)
-            while identitet.stampel() is None:
-                time.sleep(0.02)
-    threading.Thread(target=mottagare, daemon=True).start()
+    monkeypatch.setattr(mottagare, "valj_nat", lambda: LOKALT)
+    m = mottagare.Mottagare()
+    m.nav = latsasnav(LatsasDator(), lambda t: None)
+    threading.Thread(target=m.kor, daemon=True).start()
     assert vanta(lambda: not nekas(47960, gammal))
     identitet.skapa()
     identitet.spara_klocka(ny[2])
@@ -555,6 +415,8 @@ def test_ny_parkoppling_medan_mottagaren_kor(egen_mapp, monkeypatch):
     assert nekas(47960, gammal)
     identitet.glom()
     assert vanta(lambda: nekas(47960, ny))
+    assert vanta(lambda: m.fel == "Ingen klocka är parkopplad")
+    m.slut.set()
 
 
 # ------------------------------------------------------------ hemligheter på disk
@@ -677,8 +539,7 @@ def test_adresser(adress, ok):
 
 def _som_cmd(fil, kod, mapp):
     """Kör kod med samma Python-flaggor som startfilen. Testerna själva körs utan dem och missar annars paket."""
-    rad = next(r for r in (ROT / fil).read_text("utf-8").splitlines() if r.startswith("python "))
-    flaggor = re.match(r"python ((?:-\w+ )*)", rad)[1].split()
+    flaggor = re.search(r"\bpythonw? ((?:-\w+ )*)", (ROT / fil).read_text("utf-8"))[1].split()
     start = "import sys; sys.path.insert(0, %r); " % str(ROT / "pc")
     return subprocess.run([sys.executable, *flaggor, "-B", "-c", start + kod], capture_output=True, text=True,
                           timeout=60, cwd=mapp, env={**os.environ, "KLOCKMICK_MAPP": str(mapp)})
@@ -701,6 +562,41 @@ def test_installationen_kontrollerar_paketen_innan_klockan_rors(monkeypatch, tmp
         installera.kor()
     assert "pip install --user cryptography cffi" in str(fel.value)
     assert "avbrutet" in (tmp_path / "installation.log").read_text("utf-8")
+
+
+def _kor_installationen(monkeypatch, *svar):
+    """Kör installationen mot en låtsad klocka. Returnerar kommandona som skickades till den."""
+    kommandon = []
+
+    def adb(_, *arg, indata=None, **__):
+        kommandon.append(" ".join(arg) + (indata or ""))
+        return 0, {"install": "Success"}.get(arg[2] if len(arg) > 2 else "", "watch" if "getprop" in arg[-1] else "")
+    monkeypatch.setattr(installera, "_adb", adb)
+    monkeypatch.setattr(installera, "hitta_adb", lambda: "adb")
+    monkeypatch.setattr(installera, "fraga_om_nat", lambda: natverk.Nat("10.0.0.2", 24, "prov"))
+    monkeypatch.setattr(installera, "anslut", lambda adb, nat: "10.0.0.5:4000")
+    svara(monkeypatch, *svar)
+    installera.kor()
+    return kommandon
+
+
+def test_uppdatering_av_samma_klocka_behaller_parkopplingen(egen_mapp, monkeypatch, capsys):
+    identitet.spara_klocka(nytt_cert(egen_mapp, "ny")[2])
+    fore = identitet.stampel(), identitet.soknyckel()
+    kommandon = _kor_installationen(monkeypatch, "kanske", "J")
+    assert (identitet.stampel(), identitet.soknyckel()) == fore
+    assert any("REQUEST_INSTALL_PACKAGES allow" in k for k in kommandon)
+    assert not any("Parkoppling" in k for k in kommandon) and "parkopplingen är kvar" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("parkopplad", [True, False])
+def test_en_ny_klocka_byter_nycklar(egen_mapp, monkeypatch, parkopplad):
+    if parkopplad:
+        identitet.spara_klocka(nytt_cert(egen_mapp, "gammal")[2])
+    ny = nytt_cert(egen_mapp, "ny")[2]
+    monkeypatch.setattr(installera, "parkoppla", lambda *a: ny)
+    _kor_installationen(monkeypatch, *["n"] * parkopplad, identitet.parkod(ny))
+    assert identitet.klocka_der() == ny
 
 
 def test_ovantat_fel_hamnar_i_loggen(monkeypatch, tmp_path):

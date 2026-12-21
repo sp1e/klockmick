@@ -17,7 +17,7 @@ final class Vy extends View {
     private final Paint fyll = new Paint(Paint.ANTI_ALIAS_FLAG), linje = new Paint(Paint.ANTI_ALIAS_FLAG),
             rubrik = new Paint(Paint.ANTI_ALIAS_FLAG), rad = new Paint(Paint.ANTI_ALIAS_FLAG);
     private String text = "", under = "";
-    private int farg = GRA;
+    private int farg = GRA, ikon = Ikoner.DIKTERA;
     private boolean talar, hallen, visarKod;
     private float niva, cx, cy, r;
 
@@ -31,6 +31,10 @@ final class Vy extends View {
         rubrik.setColor(Color.WHITE);
         rad.setTextAlign(Paint.Align.CENTER);
         rad.setColor(GRA);
+    }
+
+    void ikon(int ikon) {
+        this.ikon = ikon;
     }
 
     void visa(int farg, String text, String under, boolean talar) {
@@ -74,10 +78,10 @@ final class Vy extends View {
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         float m = Math.min(w, h);
         cx = w / 2f;
-        cy = h / 2f - m * 0.08f;
-        r = m * 0.24f;
-        rubrik.setTextSize(m * 0.075f);
-        rad.setTextSize(m * 0.055f);
+        cy = h / 2f - m * 0.155f;
+        r = m * 0.205f;
+        rubrik.setTextSize(m * 0.07f);
+        rad.setTextSize(m * 0.052f);
     }
 
     @Override
@@ -96,28 +100,18 @@ final class Vy extends View {
         linje.setColor(farg);
         linje.setStrokeWidth(r * 0.08f);
         c.drawCircle(cx, cy, r, linje);
-        ritaMikrofon(c);
-        c.drawText(text, cx, cy + r * 1.62f, rubrik);
-        if (!under.isEmpty()) c.drawText(under, cx, cy + r * 1.95f, rad);
+        Ikoner.rita(c, ikon, cx, cy, r * 0.46f, Color.WHITE);
+        c.drawText(text, cx, cy + r * 1.5f, rubrik);
+        if (!under.isEmpty()) c.drawText(under, cx, cy + r * 1.8f, rad);
     }
 
     private void ritaKod(Canvas c) {
-        float s = rubrik.getTextSize();
+        float s = rubrik.getTextSize(), y = getHeight() / 2f - s;
         rubrik.setTextSize(s * 1.6f);
-        c.drawText(text, cx, cy - s * 0.4f, rubrik);
-        c.drawText(under, cx, cy + s * 1.5f, rubrik);
+        c.drawText(text, cx, y - s * 0.4f, rubrik);
+        c.drawText(under, cx, y + s * 1.5f, rubrik);
         rubrik.setTextSize(s);
-        c.drawText("Inskriven på datorn?", cx, cy + s * 3.3f, rad);
-        c.drawText("Håll in skärmen", cx, cy + s * 4.3f, rad);
-    }
-
-    private void ritaMikrofon(Canvas c) {
-        float b = r * 0.16f, a = r * 0.32f, ay = cy + r * 0.02f;
-        fyll.setColor(Color.WHITE);
-        c.drawRoundRect(cx - b, cy - r * 0.45f, cx + b, cy + r * 0.2f, b, b, fyll);
-        linje.setColor(Color.WHITE);
-        linje.setStrokeWidth(r * 0.07f);
-        c.drawArc(cx - a, ay - a, cx + a, ay + a, 0, 180, false, linje);
-        c.drawLine(cx, ay + a, cx, ay + a + r * 0.14f, linje);
+        c.drawText("Inskriven på datorn?", cx, y + s * 3.3f, rad);
+        c.drawText("Håll in skärmen", cx, y + s * 4.3f, rad);
     }
 }

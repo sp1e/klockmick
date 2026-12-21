@@ -2,7 +2,10 @@
 
 Kräver JDK 17 eller senare (JAVA_HOME) och Android SDK med platforms/android-36 och build-tools 36 (ANDROID_HOME).
 """
+import hashlib
+import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -47,6 +50,13 @@ def signeringsnyckel(jdk):
     return lager, win.las_upp(losen.read_bytes()).decode()
 
 
+def beskriv():
+    """Versionen och kontrollsumman som datorn visar för klockan, se uppdatering.py."""
+    version = re.search(r'versionCode="(\d+)"', (KLOCKA / "AndroidManifest.xml").read_text("utf-8"))[1]
+    summa = hashlib.sha256(APK.read_bytes()).hexdigest()
+    APK.with_suffix(".json").write_text(json.dumps({"version": int(version), "sha256": summa}) + "\n", encoding="utf-8")
+
+
 def main():
     jar, bt, jdk = verktyg()
     if BYGG.exists():
@@ -68,6 +78,7 @@ def main():
     kor(*signerare, "sign", "--ks", lager, "--ks-pass", "env:KM_LOSEN", "--v1-signing-enabled", "false",
         "--v4-signing-enabled", "false", "--out", APK, BYGG / "jamn.apk", KM_LOSEN=losen)
     kor(*signerare, "verify", "--min-sdk-version", "33", APK)
+    beskriv()
     shutil.rmtree(BYGG)
     print("Klart: %s (%d kB)" % (APK, APK.stat().st_size // 1024))
 

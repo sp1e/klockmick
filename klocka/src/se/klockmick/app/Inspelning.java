@@ -24,12 +24,15 @@ final class Inspelning extends Thread {
     private static final int MAX_RUTOR = 50 * 115;   // strax under datorns gräns på 120 s
 
     private final Lank.Session session;
+    private final int lage;
     private final Lyssnare lyssnare;
     private volatile boolean hall = true;
 
-    Inspelning(Lank.Session session, Lyssnare lyssnare) {
+    /** lage säger till datorn vad talet ska bli: en diktering, en fråga om skärmen, en anteckning eller ett ärende. */
+    Inspelning(Lank.Session session, int lage, Lyssnare lyssnare) {
         super("klockmick-mik");
         this.session = session;
+        this.lage = lage;
         this.lyssnare = lyssnare;
     }
 
@@ -48,7 +51,7 @@ final class Inspelning extends Thread {
             if (hall) mik = oppna();
             Log.i("Klockmick", "mikrofonen öppnades på " + (System.nanoTime() - t0) / 1_000_000 + " ms");
             if (hall) {   // knappen kan ha släppts medan mikrofonen öppnades
-                startad = session.skicka(Lank.START, null);
+                startad = session.skicka(Lank.START, new byte[]{(byte) lage});
                 if (startad) lyssnare.mikrofonOppen();
                 utfall = startad ? spelaIn(mik) : BRUTEN;
             }

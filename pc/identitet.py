@@ -20,7 +20,7 @@ class EjParkopplad(Exception):
     """Ingen klocka är parkopplad ännu."""
 
 
-def _skriv(fil, data):
+def skriv(fil, data):
     """Skriver hela filen eller ingenting."""
     MAPP.mkdir(parents=True, exist_ok=True)
     tmp = fil.with_name(fil.name + ".ny")
@@ -47,10 +47,10 @@ def skapa():
             .serial_number(x509.random_serial_number())
             .not_valid_before(datetime.datetime(2020, 1, 1)).not_valid_after(datetime.datetime(2049, 12, 31))
             .sign(nyckel, hashes.SHA256()))
-    _skriv(HEMLIGT, win.skydda(json.dumps({"losen": losen, "sok": sok}).encode()))
-    _skriv(NYCKEL, nyckel.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+    skriv(HEMLIGT, win.skydda(json.dumps({"losen": losen, "sok": sok}).encode()))
+    skriv(NYCKEL, nyckel.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                         serialization.BestAvailableEncryption(losen.encode())))
-    _skriv(CERT, cert.public_bytes(serialization.Encoding.PEM))
+    skriv(CERT, cert.public_bytes(serialization.Encoding.PEM))
 
 
 def dator_der():
@@ -86,7 +86,7 @@ def spara_klocka(der):
     if not isinstance(nyckel, ec.EllipticCurvePublicKey) or nyckel.curve.name != "secp256r1":
         raise ValueError("klockans nyckel har fel typ")
     cert.verify_directly_issued_by(cert)
-    _skriv(KLOCKA, der)
+    skriv(KLOCKA, der)
 
 
 def klocka_der():
@@ -120,7 +120,7 @@ def godkanda_nat():
 
 
 def godkann_nat(avtryck):
-    _skriv(NAT, json.dumps(sorted(set(godkanda_nat()) | {avtryck}), indent=1).encode())
+    skriv(NAT, json.dumps(sorted(set(godkanda_nat()) | {avtryck}), indent=1).encode())
 
 
 def glom_parkoppling():

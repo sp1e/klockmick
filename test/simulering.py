@@ -12,10 +12,14 @@ if __name__ == "__main__" and not os.environ.get("KLOCKMICK_MAPP"):
     sys.exit("Sätt KLOCKMICK_MAPP till en testmapp först, så att den riktiga parkopplingen inte rörs.")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pc"))
 
+import anteckningar  # noqa: E402
 import diktering  # noqa: E402
+import hk47  # noqa: E402
 import identitet  # noqa: E402
+import mikrofon  # noqa: E402
 import natverk  # noqa: E402
 import win  # noqa: E402
+from nav import Nav  # noqa: E402
 from server import Server  # noqa: E402
 
 LOKALT = natverk.Nat("127.0.0.1", 8, "test")
@@ -51,9 +55,19 @@ class LatsasMick:
 class LatsasDator:
     def __init__(self):
         self.handelser, self.spelat = [], bytearray()
-        self.last, self.stopp, self.ljudfel = False, None, False
+        self.last, self.stopp, self.ljudfel, self.felmick = False, None, False, False
         self.tangenter = win.Kortkommando([0xA2, 0x5B], self._tangent)
+        self.lens = win.Kortkommando([0xA2, 0xA4, 0x5B], self._tangent)
         self.mick = LatsasMick()
+
+    def nere(self):
+        return self.tangenter.nere or self.lens.nere
+
+    def kortkommando(self, lage):
+        return self.lens if lage == diktering.SKARMEN else self.tangenter
+
+    def fel_mikrofon(self):
+        return self.felmick
 
     def _tangent(self, vk, upp):
         if self.last:
@@ -69,6 +83,69 @@ class LatsasDator:
     def skarmen_last(self):
         return self.last
 
+    def stang(self):
+        for k in (self.tangenter, self.lens):
+            k.stang()
+
+
+class LatsasMikrofoner:
+    """Två riktiga mikrofoner och kabeln, utan att röra Windows."""
+
+    def __init__(self):
+        self.enheter = {"inbyggd": ["Inbyggd mikrofon", False, set()], "headset": ["Headset", False, set()],
+                        "kabel": ["CABLE Output (VB-Audio Virtual Cable)", False, set()]}
+
+    def mikrofoner(self):
+        return [mikrofon.Mikrofon(i, n, av, frozenset(lyss)) for i, (n, av, lyss) in self.enheter.items()]
+
+    def satt(self, ident, avstangd):
+        if ident in self.enheter:
+            self.enheter[ident][1] = avstangd
+        return ident in self.enheter
+
+
+class LatsasHK:
+    """HK-47 utan att starta någon Claude: hör alltid samma sak och svarar med en mening."""
+    port = hk47.STANDARDPORT
+
+    def __init__(self):
+        self.pa, self.hor, self.fragor, self.svaret, self.paus = True, "Hur går det?", [], "Utmärkt, Mästare.", 0.0
+        self.mp3, self.inlasta = b"\xff\xf3" + bytes(40000), 0
+
+    def igang(self):
+        return self.pa
+
+    def _kolla(self):
+        if not self.pa:
+            raise hk47.HKFel("HK-47 är inte igång")
+
+    def tolka(self, pcm):
+        self._kolla()
+        return self.hor
+
+    def fraga(self, text):
+        self._kolla()
+        self.fragor.append(text)
+        return "c-1"
+
+    def svar(self, mid, avbryt):
+        time.sleep(self.paus)
+        return None if avbryt() else self.svaret
+
+    def delar(self, text):
+        return [text]
+
+    def tal(self, text):
+        self._kolla()
+        self.inlasta += 1
+        return self.mp3
+
+
+def latsasnav(dator, logg):
+    hk = LatsasHK()
+    return Nav(diktering.Dikterare(dator, logg), mikrofon.Knapp(LatsasMikrofoner(), logg), hk,
+               anteckningar.Anteckningar(hk, logg), logg)
+
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else identitet.PORT
@@ -77,9 +154,13 @@ def main():
     def logg(text):
         print("%s | spelat %d byte | %s" % (text, len(dator.spelat), dator.handelser[-6:]), flush=True)
 
+    nav = latsasnav(dator, logg)
+    nav.hk.paus = 3.0
+    nav.hk.mp3 = Path(sys.argv[2]).read_bytes() if len(sys.argv) > 2 else nav.hk.mp3
     server = Server(identitet.tls_server(), identitet.klocka_der(), identitet.soknyckel(),
-                    diktering.Dikterare(dator, logg), logg, port)
+                    nav, logg, port)
     server.oppna(LOKALT)
+    threading.Thread(target=nav.vakta, args=(threading.Event(),), daemon=True).start()
     logg("Simuleringen lyssnar på 127.0.0.1:%d" % port)
     threading.Event().wait()
 

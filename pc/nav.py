@@ -1,0 +1,287 @@
+"""Knyter ihop klockans knappar med det som finns på datorn. Servern sköter nätet, det här sköter innehållet."""
+import os
+import struct
+import threading
+import time
+
+import diktering
+import hk47
+import uppdatering
+import win
+
+# Lägesbitar till klockan
+LAST, MIK_FINNS, MIK_HORS, HK_IGANG = 1, 2, 4, 8
+
+# Vad en HK-47-text är
+TOM, HORDE, VANTAR, SVAR, HK_FEL = range(5)
+MAX_TEXT = 12000        # byte, det klockan visar
+MAX_UPPLAST = 1200      # tecken som HK-47 läser upp
+GAMMAL = 1800           # sekunder som ett svar ligger kvar åt klockan
+MAX_TOLKNINGAR = 3      # samtidigt; en klocka som beter sig fel ska inte kunna starta hur många som helst
+
+
+class Inspelning:
+    """Talet till en anteckning eller till HK-47. Ligger bara i minnet och lämnas över när knappen släpps."""
+
+    def __init__(self, klar):
+        self.klar, self.pcm, self.slut = klar, bytearray(), False
+
+    def ljud_in(self, ruta):
+        if len(self.pcm) < diktering.MAX_SEKUNDER * win.BYTE_PER_SEK:
+            self.pcm += ruta
+
+    def avsluta(self, orsak=diktering.KLAR):
+        if not self.slut:
+            self.slut = True
+            threading.Thread(target=self.klar, args=(bytes(self.pcm), orsak), name="inspelning", daemon=True).start()
+
+
+class Samtal:
+    """Ett ärende i taget med HK-47: det han hörde, din bekräftelse, svaret och rösten."""
+
+    def __init__(self, hk, logg):
+        self.hk, self.logg = hk, logg
+        self.las = threading.Lock()
+        self.nr, self.slag, self.text, self.tid = 0, TOM, "", 0.0
+        self.till = None   # klockans anslutning just nu
+        self.rost, self.talar = [], False   # delarna av svaret som redan är inlästa
+        self.tala_sedan = 0   # numret på ett svar som klockan bad om medan ett annat lästes in
+
+    def koppla(self, anslutning):
+        """En klocka har anslutit. Den får det som hände medan den var borta."""
+        with self.las:
+            self.till = anslutning
+            if self.slag != TOM and time.monotonic() - self.tid > GAMMAL:
+                self.slag, self.text = TOM, ""
+            self._visa()
+
+    def koppla_ifran(self, anslutning):
+        with self.las:
+            if self.till is anslutning:
+                self.till = None
+
+    def _visa(self):
+        if self.till is not None:
+            data = self.text.encode()[:MAX_TEXT].decode(errors="ignore").encode()
+            self.till.skicka_text(self.nr, self.slag, data)
+
+    def _byt(self, slag, text="", nr=None):
+        """Nytt läge. Är nr angivet gäller det bara om ärendet fortfarande är detsamma."""
+        with self.las:
+            if nr is not None and nr != self.nr:
+                return False
+            self.slag, self.text, self.tid = slag, text, time.monotonic()
+            self._visa()
+            return True
+
+    def hort(self, pcm):
+        """Tolkar talet och frågar klockan om det blev rätt. Svarar med koden till klockan."""
+        try:
+            text = self.hk.tolka(pcm)
+        except hk47.HKFel as e:
+            self.logg("HK-47: %s" % e)
+            return diktering.INGEN_HK
+        if not text:
+            return diktering.TYST
+        with self.las:
+            self.nr, self.rost = self.nr % 65535 + 1, []
+        self._byt(HORDE, text)
+        return diktering.KLAR
+
+    def kasta(self, nr):
+        self._byt(TOM, nr=nr)
+
+    def skicka(self, nr):
+        """Klockan har bekräftat texten. Numret gör att bara den text som visades kan skickas, och bara en gång."""
+        with self.las:
+            if nr != self.nr or self.slag != HORDE:
+                return
+            text = self.text
+            self.slag, self.text, self.tid = VANTAR, "", time.monotonic()
+            self._visa()
+        threading.Thread(target=self._fraga, args=(nr, text), name="hk47", daemon=True).start()
+
+    def _fraga(self, nr, text):
+        try:
+            mid = self.hk.fraga(text)
+            self.logg("HK-47 har fått ett meddelande från klockan")
+            svar = self.hk.svar(mid, lambda: self.nr != nr or self.slag != VANTAR)
+            if svar is not None:
+                self._byt(SVAR, svar or "HK-47 svarade utan text.", nr)
+        except hk47.HKFel as e:
+            self.logg("HK-47: %s" % e)
+            self._byt(HK_FEL, str(e), nr)
+
+    def tala(self, nr):
+        """Klockan vill höra svaret. HK-47:s röst kostar tecken, så den hämtas först nu och bara en gång per svar."""
+        with self.las:
+            if nr != self.nr or self.slag != SVAR:
+                return
+            if self.talar:
+                self.tala_sedan = nr
+                return
+            self.talar, text, rost = True, self.text, self.rost
+        threading.Thread(target=self._las_upp, args=(nr, text, rost), name="rost", daemon=True).start()
+
+    def _las_upp(self, nr, text, rost):
+        """Skickar rösten del för del och sist en tom del, som betyder att inget mer kommer."""
+        kvar = MAX_UPPLAST
+        try:
+            for i, del_ in enumerate(self.hk.delar(text)):
+                kvar -= len(del_)
+                if i and kvar < 0:
+                    break
+                if i >= len(rost):
+                    rost.append(self.hk.tal(del_))
+                till = self.till
+                if till is None or nr != self.nr or self.tala_sedan:
+                    return
+                till.skicka_ljud(nr, rost[i])
+        except hk47.HKFel as e:
+            self.logg("HK-47:s röst uteblev: %s" % e)
+        finally:
+            with self.las:
+                self.talar, sedan, self.tala_sedan, till = False, self.tala_sedan, 0, self.till
+            if sedan:   # klockan har bett om rösten igen: börja om från första delen
+                self.tala(sedan)
+            elif till is not None:
+                till.skicka_ljud(nr, b"")
+
+
+class Nav:
+    def __init__(self, dikterare, knapp, hk, anteckningar, logg):
+        self.dikterare, self.knapp, self.hk, self.logg = dikterare, knapp, hk, logg
+        self.anteckningar = anteckningar
+        self.samtal = Samtal(hk, logg)
+        self.anslutning = None
+        self.version, self.mik = 0, (False, False)
+        self._hk, self._hk_tid = False, 0.0
+        self._fel_tid = 0.0
+        self._las, self._tolkningar = threading.Lock(), 0
+        self._utskrift = None   # tråden som tolkar sparade anteckningar
+
+    # ---- från klockan
+    def starta(self, lage, svara):
+        """Tar emot ett nytt tal. Svarar med mottagaren för ljudet eller en hinderkod."""
+        if lage in (diktering.DIKTERA, diktering.SKARMEN):
+            return self.dikterare.starta(svara, lage)
+        if lage == diktering.ANTECKNA:
+            return self._spela_in(lambda pcm, orsak: svara(self._anteckna(pcm)))
+        if not self.hk.igang():
+            return diktering.INGEN_HK
+        return self._spela_in(lambda pcm, orsak: svara(orsak if orsak == diktering.TAPPAD else self._hort(pcm)))
+
+    def _spela_in(self, klar):
+        """En inspelning som räknas tills den är färdigtolkad."""
+        with self._las:
+            if self._tolkningar >= MAX_TOLKNINGAR:
+                return diktering.UPPTAGEN
+            self._tolkningar += 1
+
+        def tolka(pcm, orsak):
+            try:
+                klar(pcm, orsak)
+            finally:
+                with self._las:
+                    self._tolkningar -= 1
+        return Inspelning(tolka)
+
+    def _hort(self, pcm):
+        if len(pcm) < win.BYTE_PER_SEK // 4:
+            return diktering.TYST
+        try:
+            return self.samtal.hort(pcm)
+        except Exception as e:   # klockan ska alltid få ett svar
+            self.logg("Fel i samtalet med HK-47: %s: %s" % (type(e).__name__, e))
+            return diktering.FEL
+
+    def _anteckna(self, pcm):
+        if len(pcm) < win.BYTE_PER_SEK // 4:
+            self.logg("Anteckningen blev för kort (%.1f s)" % (len(pcm) / win.BYTE_PER_SEK))
+            return diktering.TYST
+        try:
+            svar = {"skriven": diktering.ANTECKNAT, "senare": diktering.SENARE, "tyst": diktering.TYST}[
+                self.anteckningar.spara(pcm)]
+            self.logg("Anteckning på %.1f s: %s" % (len(pcm) / win.BYTE_PER_SEK,
+                      {diktering.ANTECKNAT: "skriven", diktering.SENARE: "skrivs ut senare"}.get(svar, "inget tal")))
+            return svar
+        except Exception as e:   # klockan ska alltid få ett svar
+            self.logg("Anteckningen gick inte att spara: %s: %s" % (type(e).__name__, e))
+            return diktering.EJ_SPARAD
+
+    def mikrofonen(self, pa):
+        try:
+            self.mik = self.knapp.satt(pa)
+        except OSError as e:
+            self.logg("Mikrofonen gick inte att ställa om: %s" % e)
+            self._las_mik()
+
+    def hors(self):
+        """Läser av om datorns mikrofon är på just nu."""
+        self._las_mik()
+        return self.mik[1]
+
+    # ---- läget som klockan visar
+    def lage(self):
+        bitar = (LAST if self.dikterare.dator.skarmen_last() else 0) | (MIK_FINNS if self.mik[0] else 0)
+        bitar |= (MIK_HORS if self.mik[1] else 0) | (HK_IGANG if self._hk else 0)
+        return struct.pack(">BI", bitar, self.version)
+
+    def _las_mik(self):
+        try:
+            self.mik = self.knapp.lage()
+        except OSError as e:
+            if time.monotonic() - self._fel_tid > 60:
+                self._fel_tid = time.monotonic()
+                self.logg("Mikrofonernas läge gick inte att läsa: %s" % e)
+
+    def uppdatera(self):
+        """Läser av datorn på nytt. Körs av vakten, aldrig av den tråd som tar emot ljud."""
+        self._las_mik()
+        if time.monotonic() - self._hk_tid > 10:
+            self._hk, self._hk_tid = self.hk.igang(), time.monotonic()
+
+    def vakta(self, slut):
+        """Egen tråd: håller läget färskt medan en klocka är ansluten och vaktar den avstängda mikrofonen."""
+        vanta_ut = 0.0
+        while not slut.wait(1.0):
+            try:
+                self.knapp.vakta()
+                if self.anslutning is not None:
+                    self.uppdatera()
+                if time.monotonic() > vanta_ut:
+                    vanta_ut = time.monotonic() + 60
+                    self._skriv_ut_vantande()
+            except Exception as e:   # vakten får aldrig dö: en avstängd mikrofon ska gå att slå på
+                if time.monotonic() - self._fel_tid > 60:
+                    self._fel_tid = time.monotonic()
+                    self.logg("Vakten: %s: %s" % (type(e).__name__, e))
+
+    def _skriv_ut_vantande(self):
+        """I en egen tråd: en tolkning kan ta minuter, och under tiden ska mikrofonen vaktas."""
+        if self._utskrift is None or not self._utskrift.is_alive():
+            self._utskrift = threading.Thread(target=self._skriv_ut, name="utskrift", daemon=True)
+            self._utskrift.start()
+
+    def _skriv_ut(self):
+        try:
+            self.anteckningar.skriv_ut_vantande()
+        except Exception as e:
+            self.logg("De sparade anteckningarna gick inte att skriva ut: %s: %s" % (type(e).__name__, e))
+
+    def ansluten(self, anslutning):
+        self.anslutning, self.version = anslutning, uppdatering.version()
+        self.uppdatera()
+        self.samtal.koppla(anslutning)
+
+    def franskild(self, anslutning):
+        if self.anslutning is anslutning:
+            self.anslutning = None
+            self.samtal.koppla_ifran(anslutning)
+
+
+def oppna_anteckningar():
+    """Öppnar mappen med anteckningar i Utforskaren."""
+    import anteckningar
+    anteckningar.MAPP.mkdir(parents=True, exist_ok=True)
+    os.startfile(anteckningar.MAPP)
