@@ -22,6 +22,7 @@ import genomslapp
 import hk47
 import ikon
 import installningar
+import klipp
 import mikrofon
 import mottagare
 import server
@@ -459,9 +460,10 @@ def test_hk_ar_inte_igang():
 
 
 def test_hk_rost(hk):
-    klient, svar, _ = hk
+    klient, svar, sett = hk
     svar["/api/tal-delar"], svar["/api/tal"] = (200, {"delar": ["ett", "två"]}), (200, b"\xff\xf3mp3")
     assert klient.delar("ett två") == ["ett", "två"] and klient.tal("ett") == b"\xff\xf3mp3"
+    assert json.loads(sett[1][4]) == {"text": "ett", "klang": "droid"}
 
 
 # ---- lyssnar Wispr?
@@ -708,3 +710,47 @@ def test_langsam_tolk_stoppar_inte_vakten(knapp):
     finally:
         klart.set()
         slut.set()
+
+
+# ---- fasta ljud
+def _skal(ljud=b"RIFF\x10\x00\x00\x00WAVEfmt ljudet"):
+    """En ljudfil som spelet har den: ett skal på 470 byte före det riktiga ljudet."""
+    return b"\xff\xf3\x60\xc4" + b"U" * 466 + ljud
+
+
+def test_klipp_valjs_ur_mappen(tmp_path):
+    mapp = tmp_path / "redo"
+    mapp.mkdir()
+    k = klipp.Klipp(tmp_path, valj=lambda filer: filer[0])
+    assert k.valj(klipp.REDO) is None, "en tom mapp är tyst"
+    (mapp / "a.wav").write_bytes(b"a")
+    (mapp / "b.MP3").write_bytes(b"b")
+    (mapp / "c.txt").write_bytes(b"inget ljud")
+    (mapp / "d.wav").write_bytes(b"")
+    (mapp / "e.wav").write_bytes(bytes(klipp.MAX_KLIPP + 1))
+    assert [k.valj(klipp.REDO) for _ in range(4)] == [b"a", b"b", b"a", b"b"], "samma klipp kommer inte två gånger i rad"
+    assert k.valj("..") is None and k.valj(klipp.FEL) is None
+    assert k.antal()[klipp.REDO] == 2
+
+
+def test_replikerna_hamtas_ur_spelet(tmp_path):
+    spel, mal = tmp_path / "spel", tmp_path / "ljud"
+    (spel / "streamsounds").mkdir(parents=True)
+    alla = [n for namn in klipp.KOTOR.values() for n in namn]
+    for n in alla[1:]:
+        (spel / "streamsounds" / ("P_hk47_%s.wav" % n.upper())).write_bytes(_skal())
+    kopierade, saknas = klipp.hamta_kotor(spel, mal)
+    assert (kopierade, saknas) == (len(alla) - 1, alla[:1])
+    assert (mal / "antecknat" / "hk47-slock.wav").read_bytes() == b"RIFF\x10\x00\x00\x00WAVEfmt ljudet"
+    assert sum(klipp.Klipp(mal).antal().values()) == kopierade
+    (spel / "streamsounds" / "P_hk47_slock.wav").write_bytes(b"inget ljud")
+    with pytest.raises(klipp.Spelfel):
+        klipp.hamta_kotor(spel, mal)
+    with pytest.raises(klipp.Spelfel):
+        klipp.hitta_spelet(tmp_path / "finns-inte")
+
+
+def test_kommandot_ljud_sager_vad_som_hande(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(klipp, "MAPP", tmp_path / "ljud")
+    monkeypatch.setattr(klipp, "SPELMAPPAR", ())
+    assert klipp.kor() == 1 and "Hittade inte" in capsys.readouterr().out

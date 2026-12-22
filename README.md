@@ -60,6 +60,14 @@ HK-47 is a private server on `127.0.0.1` that turns speech into text, answers qu
 in this repository. Without it, the HK-47 and screen modes say so and notes wait as encrypted audio. `pc/hk47.py` is about 130
 lines, so you can point it at an assistant of your own.
 
+**The voice.** The watch plays the MP3 as it comes, so the receiver asks HK-47 to bake its droid filter into the file.
+
+**Fixed sounds.** The watch can play a short clip of your own at seven moments: when you pick the HK-47 or screen mode, when
+a question has gone off (with or without a screenshot), when HK-47 fails, when a note is saved, when the watch finds the PC
+and when you mute the PC from the watch. Put `.wav` or `.mp3` files of at most 400 kB in `~/.klockmick/ljud/<moment>/`. No audio ships with
+Klockmick. If you own Knights of the Old Republic, `python pc\klockmick.py ljud` copies twelve of HK-47's lines from your
+installed game into those folders. The watch stays silent on vibrate, during a recording and while the answer is read out.
+
 **Both microphones.** Wispr listens to one microphone, and here that is the virtual cable. When you press Wispr's shortcut on the
 keyboard, the receiver opens the PC's own microphone and passes it into the cable. It opened in 21 to
 37 ms in my tests, and in 170 to 644 ms over 13 dictations in daily use.
@@ -148,6 +156,7 @@ TCP port 47810 carries the session. Every frame is one type byte, a two-byte len
 | `0x07` | Watch to PC | Microphone on or off |
 | `0x08`, `0x09`, `0x0B` | Watch to PC | Send, discard or read out the HK-47 text with this number |
 | `0x0A` | Watch to PC | Ask for an app version |
+| `0x0C` | Watch to PC | The HK-47 or screen mode was picked |
 | `0x10` | PC to watch | Welcome, sent once the watch's key is verified |
 | `0x11` | PC to watch | Pong |
 | `0x13` | PC to watch | Result: sent, locked, no cable, no Wispr, busy, time limit, connection lost, error, no screenshot and a few more |
@@ -155,10 +164,11 @@ TCP port 47810 carries the session. Every frame is one type byte, a two-byte len
 | `0x15` | PC to watch | HK-47 text: what it heard, with or without a screenshot, waiting, answer or error |
 | `0x16` | PC to watch | The answer as MP3, in pieces |
 | `0x17`, `0x18` | PC to watch | App size and SHA-256, then the app in pieces |
+| `0x19` | PC to watch | A fixed sound, in pieces |
 
 The PC sends `0x14` and up only to a watch that has said hello, so version 1.0 of the watch app still works. Version 1.1 of the
 watch app needs the 1.1 receiver, so update the PC first. Screen mode needs version 1.2 on both, because older watch apps
-don't tell you that a screenshot comes along.
+don't tell you that a screenshot comes along. Fixed sounds need version 1.3 on both.
 
 The receiver closes the connection on an unknown type, a wrong length, or audio that arrives faster than real time.
 
@@ -176,6 +186,7 @@ to pass the TLS check.
 | `python pc\klockmick.py installera` | Installs the watch app and pairs it |
 | `python pc\klockmick.py kontroll` | Checks Wispr, shortcut, cable, microphones, HK-47, pairing and network. Presses no keys |
 | `python pc\klockmick.py nät` | Approves the network you are on |
+| `python pc\klockmick.py ljud [game folder]` | Copies HK-47's lines from your own Knights of the Old Republic into `~/.klockmick/ljud` |
 | `python pc\klockmick.py glöm` | Deletes the pairing, the PC's keys and the approved networks |
 
 ## Build and test
@@ -197,7 +208,7 @@ The tests need `pytest` and `cryptography`:
 python -m pytest test
 ```
 
-149 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
+157 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
 relay that flips a byte, a slow handshake, malformed frames, a screen that locks mid-sentence, a lost connection, a crash
 with the microphone muted and an assistant that never answers. They press no keys and open no microphone. The watch app has no unit tests.
 
@@ -213,6 +224,7 @@ with the microphone muted and an assistant that never answers. They press no key
 | `pc/genomslapp.py` | Passes the PC's microphone into the cable |
 | `pc/mikrofon.py`, `pc/com.py` | Mutes microphones through Core Audio, with COM through `ctypes` |
 | `pc/hk47.py`, `pc/anteckningar.py` | The assistant client and the notes |
+| `pc/klipp.py` | Fixed sounds: picks a clip for a moment and copies the lines from the game |
 | `pc/skarmbild.py` | Screenshot of the monitor with the active window, as PNG through GDI |
 | `pc/uppdatering.py` | The app version the PC offers the watch |
 | `pc/win.py` | Windows calls through `ctypes`: keys, audio, lock state, DPAPI |
@@ -228,6 +240,8 @@ with the microphone muted and an assistant that never answers. They press no key
 - Windows only.
 - Version 1.2 has been on my watch since 22 December 2026. The watch updated itself from 1.1. Dictation and screen mode
   work there. Notes, the HK-47 mode and the microphone switch have so far run only in an Android emulator and in the tests.
+- Version 1.3 adds the fixed sounds and the droid filter. It has been on my watch since 22 December 2026, and the fixed sound
+  plays there when I open the HK-47 mode. The other six occasions have so far run only in an Android emulator and in the tests.
 - Screen mode used Wispr Lens in version 1.1 and never worked on Flow Basic, where Wispr refuses Lens. Version 1.2 asks HK-47
   instead.
 - With several monitors, the screenshot shows the one with the active window.

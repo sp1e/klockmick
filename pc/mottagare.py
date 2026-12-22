@@ -16,6 +16,7 @@ import hk47
 import identitet
 import ikon
 import installningar
+import klipp
 import mikrofon
 import natverk
 import win
@@ -66,7 +67,7 @@ class Mottagare:
         self.dikterare = diktering.Dikterare(self.dator, logg)
         self.knapp = mikrofon.Knapp(self.ljud, logg)
         self.hk = hk()
-        self.nav = Nav(self.dikterare, self.knapp, self.hk, anteckningar.Anteckningar(self.hk, logg), logg)
+        self.nav = Nav(self.dikterare, self.knapp, self.hk, anteckningar.Anteckningar(self.hk, logg), logg, klipp.Klipp())
         self.genomslapp = genomslapp.Genomslapp(genomslapp.Dator(genvagar, self.ljud), self.dikterare, logg)
         self.slut, self.paus = threading.Event(), threading.Event()
         self.server, self.fel = None, ""

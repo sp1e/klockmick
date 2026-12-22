@@ -168,7 +168,7 @@ final class Rost {
         if (p == spelare) spelaNasta();
     }
 
-    private static final class Minnesljud extends MediaDataSource {
+    static final class Minnesljud extends MediaDataSource {
         private final byte[] data;
 
         Minnesljud(byte[] data) {

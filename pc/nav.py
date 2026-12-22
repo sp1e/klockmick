@@ -6,6 +6,7 @@ import time
 
 import diktering
 import hk47
+import klipp
 import uppdatering
 import win
 
@@ -15,6 +16,9 @@ LAST, MIK_FINNS, MIK_HORS, HK_IGANG = 1, 2, 4, 8
 # Vad en HK-47-text är
 TOM, HORDE, VANTAR, SVAR, HK_FEL, HORDE_BILD = range(6)   # HORDE_BILD: en skärmbild följer med frågan
 MED_SKARMBILD = 3       # den första klockappen som säger att skärmbilden följer med
+MED_KLIPP = 4           # den första klockappen som spelar fasta ljud
+HALSA_SEK = 600         # så ofta får klockan höra att den har hittat datorn
+OPPNAT_SEK = 2.0        # tätare än så svarar datorn inte med ljud när ett läge väljs
 MAX_TEXT = 12000        # byte, det klockan visar
 MAX_UPPLAST = 1200      # tecken som HK-47 läser upp
 GAMMAL = 1800           # sekunder som ett svar ligger kvar åt klockan
@@ -40,8 +44,8 @@ class Inspelning:
 class Samtal:
     """Ett ärende i taget med HK-47: det han hörde, din bekräftelse, svaret och rösten."""
 
-    def __init__(self, hk, logg):
-        self.hk, self.logg = hk, logg
+    def __init__(self, hk, logg, lat=lambda tillfalle: None):
+        self.hk, self.logg, self.lat = hk, logg, lat
         self.las = threading.Lock()
         self.nr, self.slag, self.text, self.tid = 0, TOM, "", 0.0
         self.bild = None   # skärmbilden till en fråga som väntar på ditt ja, bara i minnet
@@ -110,6 +114,7 @@ class Samtal:
             text, bild = self.text, self.bild
             self.slag, self.text, self.tid, self.bild = VANTAR, "", time.monotonic(), None
             self._visa()
+        self.lat(klipp.SKARMEN if bild else klipp.SKICKAT)
         threading.Thread(target=self._fraga, args=(nr, text, bild), name="hk47", daemon=True).start()
 
     def _fraga(self, nr, text, bild):
@@ -121,7 +126,8 @@ class Samtal:
                 self._byt(SVAR, svar or "HK-47 svarade utan text.", nr)
         except hk47.HKFel as e:
             self.logg("HK-47: %s" % e)
-            self._byt(HK_FEL, str(e), nr)
+            if self._byt(HK_FEL, str(e), nr):
+                self.lat(klipp.FEL)
 
     def tala(self, nr):
         """Klockan vill höra svaret. HK-47:s röst kostar tecken, så den hämtas först nu och bara en gång per svar."""
@@ -160,10 +166,11 @@ class Samtal:
 
 
 class Nav:
-    def __init__(self, dikterare, knapp, hk, anteckningar, logg):
+    def __init__(self, dikterare, knapp, hk, anteckningar, logg, fasta_ljud=None):
         self.dikterare, self.knapp, self.hk, self.logg = dikterare, knapp, hk, logg
-        self.anteckningar = anteckningar
-        self.samtal = Samtal(hk, logg)
+        self.anteckningar, self.fasta_ljud = anteckningar, fasta_ljud
+        self.samtal = Samtal(hk, logg, self.lat)
+        self._halsad, self._oppnat = None, 0.0
         self.anslutning = None
         self.version, self.mik = 0, (False, False)
         self._hk, self._hk_tid = False, 0.0
@@ -177,7 +184,7 @@ class Nav:
         if lage == diktering.DIKTERA:
             return self.dikterare.starta(svara)
         if lage == diktering.ANTECKNA:
-            return self._spela_in(lambda pcm, orsak: svara(self._anteckna(pcm)))
+            return self._spela_in(lambda pcm, orsak: self._antecknat(svara, self._anteckna(pcm)))
         if lage == diktering.SKARMEN and klockversion < MED_SKARMBILD:
             self.logg("Fråga skärmen kräver den nya klockappen. Svara Installera när klockan frågar.")
             return diktering.FEL
@@ -225,6 +232,12 @@ class Nav:
             self.logg("Fel i samtalet med HK-47: %s: %s" % (type(e).__name__, e))
             return diktering.FEL
 
+    def _antecknat(self, svara, kod):
+        """Klockan får beskedet först och ljudet sedan."""
+        svara(kod)
+        if kod in (diktering.ANTECKNAT, diktering.SENARE):
+            self.lat(klipp.ANTECKNAT)
+
     def _anteckna(self, pcm):
         if len(pcm) < win.BYTE_PER_SEK // 4:
             self.logg("Anteckningen blev för kort (%.1f s)" % (len(pcm) / win.BYTE_PER_SEK))
@@ -239,12 +252,36 @@ class Nav:
             self.logg("Anteckningen gick inte att spara: %s: %s" % (type(e).__name__, e))
             return diktering.EJ_SPARAD
 
-    def mikrofonen(self, pa):
+    def mikrofonen(self, pa, fran_klockan=False):
         try:
             self.mik = self.knapp.satt(pa)
         except OSError as e:
             self.logg("Mikrofonen gick inte att ställa om: %s" % e)
             self._las_mik()
+            return
+        if fran_klockan and not pa and not self.mik[1]:
+            self.lat(klipp.MIK_AV)
+
+    # ---- fasta ljud
+    def lat(self, tillfalle):
+        """Spelar ett fast ljud på klockan, om du har lagt ett klipp i mappen för tillfället."""
+        till = self.anslutning
+        if self.fasta_ljud is None or till is None or till.klockversion < MED_KLIPP:
+            return
+        try:
+            ljud = self.fasta_ljud.valj(tillfalle)
+        except OSError as e:
+            self.logg("Ljudet till %s gick inte att läsa: %s" % (tillfalle, e))
+            return
+        if ljud:
+            till.skicka_klipp(ljud)
+
+    def oppnat(self, lage):
+        """Klockan har valt ett läge. HK-47 svarar när det är ett av hans."""
+        nu = time.monotonic()
+        if lage in (diktering.HK, diktering.SKARMEN) and nu - self._oppnat >= OPPNAT_SEK:
+            self._oppnat = nu
+            self.lat(klipp.REDO)
 
     def hors(self):
         """Läser av om datorns mikrofon är på just nu."""
@@ -304,6 +341,13 @@ class Nav:
         self.anslutning, self.version = anslutning, uppdatering.version()
         self.uppdatera()
         self.samtal.koppla(anslutning)
+
+    def halsa(self):
+        """Klockan har hittat datorn och fått dess läge. Kontakten kommer och går, så hälsningen är sällsynt."""
+        nu = time.monotonic()
+        if self._halsad is None or nu - self._halsad >= HALSA_SEK:
+            self._halsad = nu
+            self.lat(klipp.ANSLUTEN)
 
     def franskild(self, anslutning):
         if self.anslutning is anslutning:

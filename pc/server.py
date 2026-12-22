@@ -15,14 +15,14 @@ import uppdatering
 
 # Klockan -> datorn
 START, LJUD, STOPP, PING = 0x01, 0x02, 0x03, 0x05
-HEJ, MIK, HK_SKICKA, HK_KASTA, HAMTA, HK_TALA = 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B
+HEJ, MIK, HK_SKICKA, HK_KASTA, HAMTA, HK_TALA, OPPNAT = 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C
 # Datorn -> klockan. Allt från LAGE och uppåt skickas bara till en klocka som har sagt HEJ (version 1.1 och senare).
 VALKOMMEN, PONG, RESULTAT = 0x10, 0x11, 0x13
-LAGE, HK_TEXT, HK_LJUD, APP, APP_BIT = 0x14, 0x15, 0x16, 0x17, 0x18
+LAGE, HK_TEXT, HK_LJUD, APP, APP_BIT, KLIPP = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19
 
 # Tillåten längd på det klockan skickar
 LANGDER = {START: (0, 1), LJUD: (diktering.RUTA,), STOPP: (0,), PING: (0,), HEJ: (4,), MIK: (1,), HK_SKICKA: (2,),
-           HK_KASTA: (2,), HAMTA: (4,), HK_TALA: (2,)}
+           HK_KASTA: (2,), HAMTA: (4,), HK_TALA: (2,), OPPNAT: (1,)}
 
 HANDSKAKNING_SEK = 5.0    # hela TLS-handskakningen, inte per paket
 TYST_SEK = 8.0            # klockan pingar varannan sekund
@@ -66,6 +66,11 @@ class Anslutning:
         """En del av svaret som ljud. Den sista biten är märkt, så att klockan kan börja spela."""
         for i in range(0, len(mp3) or 1, BIT):
             self.svara(HK_LJUD, struct.pack(">HB", nr, i + BIT >= len(mp3)) + mp3[i:i + BIT])
+
+    def skicka_klipp(self, ljud):
+        """Ett fast ljud. Den sista biten är märkt, så att klockan vet när klippet är helt."""
+        for i in range(0, len(ljud), BIT):
+            self.svara(KLIPP, bytes([i + BIT >= len(ljud)]) + ljud[i:i + BIT])
 
     def stang(self):
         self.stangd.set()
@@ -142,10 +147,12 @@ class Anslutning:
             if not self.ny:
                 self.ny, self.klockversion = True, int.from_bytes(data, "big")
                 self.nav.ansluten(self)
+                self._visa_lage(genast=True)
+                self.nav.halsa()
         elif not self.ny:
             raise Protokollfel("typ %d före HEJ" % typ)
         elif typ == MIK:
-            self.nav.mikrofonen(data == b"\x01")
+            self.nav.mikrofonen(data == b"\x01", fran_klockan=True)
             self._visa_lage(genast=True)
         elif typ == HK_SKICKA:
             self.nav.samtal.skicka(int.from_bytes(data, "big"))
@@ -155,6 +162,8 @@ class Anslutning:
             self.nav.samtal.tala(int.from_bytes(data, "big"))
         elif typ == HAMTA:
             self._skicka_app(int.from_bytes(data, "big"))
+        elif typ == OPPNAT:
+            self.nav.oppnat(data[0])
 
     def _starta(self, lage):
         if lage > diktering.HK:

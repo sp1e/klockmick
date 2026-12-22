@@ -11,6 +11,7 @@ from hjalp import RUTA, ansluten, ny_klocka, vanta
 
 import anteckningar  # noqa: I100
 import diktering
+import klipp
 import nav as navet
 import server as srv
 import uppdatering
@@ -503,3 +504,112 @@ def test_andrad_app_erbjuds_inte(miljo, klockcert, paket):
 def test_appen_i_mappen_stammer():
     """Den app som ligger i repot ska gå att erbjuda."""
     assert uppdatering.version() >= 2
+
+
+# ---- fasta ljud
+MED_KLIPP = navet.MED_KLIPP
+
+
+def _ljud(sv, mapp, **filer):
+    """Lägger ett klipp per tillfälle i en egen mapp och låter navet använda den."""
+    for tillfalle, data in filer.items():
+        (mapp / tillfalle.replace("_", "-")).mkdir(parents=True)
+        (mapp / tillfalle.replace("_", "-") / "a.wav").write_bytes(data)
+    sv.nav.fasta_ljud = klipp.Klipp(mapp)
+
+
+def _klipp(k):
+    """Nästa hela klipp, hopsatt av sina bitar."""
+    ut = b""
+    while True:
+        data = k.nasta(srv.KLIPP)
+        ut += data[1:]
+        if data[0]:
+            return ut
+
+
+def _typer_till_pong(k):
+    """Allt datorn har skickat fram till svaret på en ping."""
+    k.skicka(srv.PING)
+    typer = []
+    while True:
+        typ, _ = k.las()
+        if typ == srv.PONG:
+            return typer
+        typer.append(typ)
+
+
+def test_fasta_ljud_vid_varje_tillfalle(miljo, klockcert, mappar):
+    _, sv, port, logg = miljo
+    stort = b"RIFF" + bytes(range(256)) * 160   # större än en bit
+    _ljud(sv, mappar / "ljud", ansluten=stort, redo=b"redo", skickat=b"skickat", skarmen=b"skarmen", fel=b"fel",
+          antecknat=b"antecknat", mik_av=b"mik av")
+    k = _klocka(port, klockcert, MED_KLIPP)
+    assert _klipp(k) == stort, "klockan hälsas när den hittar datorn"
+    k.skicka(srv.OPPNAT, bytes([diktering.HK]))
+    assert _klipp(k) == b"redo"
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    assert _klipp(k) == b"skickat"
+    assert k.text(navet.SVAR)[0] == nr
+    _om_skarmen(k)
+    nr, _ = k.text(navet.HORDE_BILD)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    assert _klipp(k) == b"skarmen"
+    assert k.text(navet.SVAR)[0] == nr
+    nr, _ = _fraga(k)
+    sv.nav.hk.pa = False
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    assert _klipp(k) == b"skickat" and _klipp(k) == b"fel"
+    k.skicka(srv.MIK, b"\x00")
+    assert _klipp(k) == b"mik av"
+    k.skicka(srv.MIK, b"\x01")
+    assert srv.KLIPP not in _typer_till_pong(k), "mikrofonen slås på utan ljud"
+    assert not any("klipp" in rad.lower() for rad in logg)
+
+
+def test_anteckningens_ljud_kommer_efter_beskedet(miljo, klockcert, mappar):
+    _, sv, port, _ = miljo
+    _ljud(sv, mappar / "ljud", antecknat=b"antecknat")
+    sv.nav.hk.hor = "Köp kaffe"
+    k = _klocka(port, klockcert, MED_KLIPP)
+    k.prata(30, lage=bytes([diktering.ANTECKNA]))
+    k.skicka(srv.STOPP)
+    typer = []
+    while srv.KLIPP not in typer:
+        typer.append(k.las()[0])
+    assert srv.RESULTAT in typer, "beskedet ska stå på klockan innan ljudet spelas"
+
+
+def test_gammal_klocka_far_inga_klipp(miljo, klockcert, mappar):
+    _, sv, port, _ = miljo
+    _ljud(sv, mappar / "ljud", ansluten=b"hej", redo=b"redo", skickat=b"skickat")
+    k = _klocka(port, klockcert)   # version 1.2 känner inte till klippen och skulle bryta kontakten
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    assert k.text(navet.SVAR)[0] == nr
+    assert srv.KLIPP not in _typer_till_pong(k)
+
+
+def test_utan_klipp_ar_klockan_tyst(miljo, klockcert, mappar):
+    _, sv, port, _ = miljo
+    _ljud(sv, mappar / "ljud")
+    k = _klocka(port, klockcert, MED_KLIPP)
+    k.skicka(srv.OPPNAT, bytes([diktering.HK]))
+    assert srv.KLIPP not in _typer_till_pong(k)
+
+
+def test_ljuden_ar_begransade(miljo, klockcert, mappar, monkeypatch):
+    _, sv, port, _ = miljo
+    _ljud(sv, mappar / "ljud", ansluten=b"hej", redo=b"redo")
+    k = _klocka(port, klockcert, MED_KLIPP)
+    assert _klipp(k) == b"hej"
+    for lage in (diktering.HK, diktering.SKARMEN, diktering.HK, diktering.DIKTERA, diktering.ANTECKNA):
+        k.skicka(srv.OPPNAT, bytes([lage]))
+    assert _typer_till_pong(k).count(srv.KLIPP) == 1, "ett läge som väljs om och om igen svarar en gång"
+    k2 = _klocka(port, klockcert, MED_KLIPP)
+    assert srv.KLIPP not in _typer_till_pong(k2), "hälsningen kommer inte vid varje anslutning"
+    monkeypatch.setattr(navet, "HALSA_SEK", 0)
+    assert _klipp(_klocka(port, klockcert, MED_KLIPP)) == b"hej"
+    k2.skicka(srv.OPPNAT, b"")
+    assert stangd(k2), "fel längd bryter kontakten"

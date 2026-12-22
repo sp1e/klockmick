@@ -51,6 +51,22 @@ Under knappen finns fem små ikoner. Tryck på en av dem eller vrid på klockans
 
 **HK-47:s röst** spelas upp av sig själv bara när klockans ljud är på. På vibration och ljudlöst visas texten, och du trycker på högtalaren om du vill höra den. HK-47 gör rösten på datorn. Svarar inte taltjänsten där kommer rösten från ElevenLabs och drar av din kvot. Den hämtas först när klockan ska spela den.
 
+På klockan har rösten samma droidklang som på HK-47-sidan. HK-47 lägger in klangen i ljudfilen innan klockan får den.
+
+**Fasta ljud.** Klockan kan spela ett kort klipp vid sju tillfällen. Klippen är dina egna filer (wav eller mp3, högst 400 kB) i `.klockmick\ljud` i din hemmapp, med en mapp per tillfälle:
+
+| Mapp | Klockan spelar klippet när |
+|---|---|
+| `redo` | du väljer Robot eller Skärm |
+| `skickat` | frågan har gått till HK-47 |
+| `skarmen` | frågan har gått till HK-47 med en skärmbild |
+| `fel` | HK-47 kunde inte svara |
+| `antecknat` | anteckningen är sparad |
+| `ansluten` | klockan har hittat datorn (högst var tionde minut) |
+| `mik-av` | du stänger av datorns mikrofon från klockan |
+
+Ligger flera klipp i en mapp väljer Klockmick ett av dem, aldrig samma två gånger i rad. Klockan är tyst på vibration och ljudlöst, medan du spelar in och medan HK-47:s svar läses upp. Inget ljud följer med Klockmick. Har du KOTOR 1 installerat hämtar kommandot `ljud` under Kommandon tolv av HK-47:s repliker ur spelet. Ta bort en fil eller en mapp för att slippa ett ljud.
+
 **Anteckningarna** ligger i `.klockmick\anteckningar` i din hemmapp, en fil per dag. HK-47 gör om talet till text. Är HK-47 inte igång sparas ljudet krypterat och skrivs ut när den är tillbaka.
 
 **Datorns vanliga mikrofon** fungerar med Wispr som förut. Wispr ska stå kvar på CABLE Output, och Klockmick släpper fram datorns mikrofon när du trycker ned Wisprs tangenter. Det kräver att Klockmick är igång.
@@ -101,6 +117,12 @@ Godkänn nätet datorn är på, till exempel efter ett routerbyte:
 
 ```powershell
 python pc\klockmick.py nät
+```
+
+Hämta HK-47:s repliker ur ditt eget KOTOR 1 till de fasta ljuden. Hittar Klockmick inte spelet lägger du spelmappen sist på raden:
+
+```powershell
+python pc\klockmick.py ljud
 ```
 
 Ta bort parkopplingen, till exempel om du tappar klockan:

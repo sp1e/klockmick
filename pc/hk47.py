@@ -123,5 +123,5 @@ class HK47:
         return [str(d) for d in self._json("POST", "/api/tal-delar", json.dumps({"text": text}).encode()).get("delar", [])]
 
     def tal(self, text):
-        """MP3 med texten i HK-47:s röst."""
-        return self._anropa("POST", "/api/tal", json.dumps({"text": text}).encode(), tid=180)
+        """MP3 med texten i HK-47:s röst. Klockan har inget ljudfilter, så HK-47 bakar in droidklangen i filen."""
+        return self._anropa("POST", "/api/tal", json.dumps({"text": text, "klang": "droid"}).encode(), tid=180)

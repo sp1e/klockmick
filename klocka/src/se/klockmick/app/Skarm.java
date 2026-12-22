@@ -32,6 +32,8 @@ import java.nio.ByteBuffer;
 public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppdatering.Vard {
     private static final int LAST = 1, MIK_FINNS = 2, MIK_HORS = 4, HK_IGANG = 8;   // datorns läge, se nav.py
     private static final int OKANT = -1;
+    private static final int MED_KLIPP = 4;       // den första versionen på datorn som har fasta ljud
+    private static final long OPPNAT_MS = 600;    // så länge ska ett läge vara valt innan datorn får veta det
     private static final int GRATT = 0xFF2C2C2E, VITT = 0xFFFFFFFF, SVART = 0xFF000000;
     private static final long[] TYST = {0, 40, 90, 40}, SVARAT = {0, 80, 120, 80};   // paus, vibration, paus, vibration
     private static final String[] VANTAN = {"Skriver ...", "Tolkar ...", "Antecknar ...", "Tolkar ..."};
@@ -48,6 +50,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
     private Vy vy;
     private Lank lank;
     private Samtal samtal;
+    private Klipp klipp;
     private Uppdatering uppdatering;
     private Minne minne;
     private DisplayManager skarmar;
@@ -64,6 +67,9 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
     private Intent vantandeFraga;   // Androids ruta om en ny version, när den kom medan appen inte var framme
 
     private final Runnable borja = this::borja;
+    private final Runnable oppnat = () -> {
+        if (fragar(val) && erbjuden >= MED_KLIPP) skicka(Lank.OPPNAT, new byte[]{(byte) val});
+    };
     private final Runnable kopplaFran = this::kopplaFran;
     private final Runnable kodInskriven = this::kodInskriven;
     private final Runnable slackKod = () -> {
@@ -114,6 +120,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         setContentView(yta);
         if (b != null) val = b.getInt("val");
         samtal = new Samtal(getApplicationContext(), this);
+        klipp = new Klipp(getApplicationContext());
         uppdatering = new Uppdatering(getApplicationContext(), this);
         egenVersion = Uppdatering.egenVersion(this);
         lank = new Lank(getApplicationContext(), this);
@@ -144,6 +151,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
     @Override
     protected void onPause() {
         aktiv = false;
+        klipp.tyst();
         uppdatera();
         super.onPause();
     }
@@ -219,6 +227,8 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         slapp();   // ett påbörjat tryck gällde det förra läget
         val = nytt;
         besked = "";
+        h.removeCallbacks(oppnat);
+        if (fragar(nytt)) h.postDelayed(oppnat, OPPNAT_MS);   // vridringen passerar lägen på väg till ett annat
         vibrera(15);
         rita();
     }
@@ -337,6 +347,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         Lank.Session s = lank.session();
         if (!framme || s == null || inspelning != null || vantarSvar) return;
         h.removeCallbacks(rensaBesked);
+        klipp.tyst();   // ett fast ljud ska inte följa med in i talet
         besked = "";
         svarat = false;
         sant = val == Ikoner.DIKTERA && datorLast() ? Ikoner.ANTECKNA : val;
@@ -419,6 +430,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
                 case Lank.HK_TEXT: samtal.nyText(b); break;
                 case Lank.HK_LJUD: samtal.nyttLjud(b); break;
                 case Lank.APP: uppdatering.besked(b); break;
+                case Lank.KLIPP: klipp.bit(b, framme && inspelning == null && !samtal.later()); break;
                 default: uppdatering.bit(b);
             }
         });
@@ -482,6 +494,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
             vibreraSvaret();
             if (!fragar(val) && inspelning == null && !vantarSvar) visa("HK-47 har svarat", "", false);
         }
+        if (samtal.later()) klipp.tyst();   // rösten går före
         if (!framme && !samtal.pagar()) hallKontakten(KVAR_MS);
         rita();
     }

@@ -6,6 +6,7 @@
     python klockmick.py autostart     starta med Windows (autostart av: sluta med det)
     python klockmick.py kontroll      kontrollera att allt är på plats
     python klockmick.py nät           godkänn nätet datorn är på just nu
+    python klockmick.py ljud          hämta HK-47:s repliker ur ditt eget spel, som fasta ljud på klockan
     python klockmick.py glöm          ta bort parkoppling och nycklar
 """
 import sys
@@ -22,6 +23,7 @@ for _ut in (sys.stdout, sys.stderr):
 import autostart  # noqa: E402
 import identitet  # noqa: E402
 import installera  # noqa: E402
+import klipp  # noqa: E402
 import mikrofon  # noqa: E402
 import mottagare  # noqa: E402
 import natverk  # noqa: E402
@@ -69,6 +71,8 @@ def main(argv):
         "nät": installera.fraga_om_nat, "nat": installera.fraga_om_nat,
         "autostart": lambda: _autostart(resten[0].lower() if resten else "på"),
     }
+    if val == "ljud" and len(resten) <= 1:
+        return klipp.kor(resten[0] if resten else None)
     if resten and (val != "autostart" or len(resten) > 1 or resten[0].lower() not in ("på", "pa", "av")):
         print(__doc__)
         return 2
