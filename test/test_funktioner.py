@@ -7,15 +7,13 @@ import time
 
 import pytest
 
-from hjalp import CTRL, RUTA, WIN, ansluten, ny_klocka, vanta
+from hjalp import RUTA, ansluten, ny_klocka, vanta
 
 import anteckningar  # noqa: I100
 import diktering
 import nav as navet
 import server as srv
 import uppdatering
-
-ALT = 0xA4
 
 
 def stangd(k):
@@ -28,14 +26,104 @@ def stangd(k):
 
 # ---- skärmen
 
-def test_skarmen_haller_lens(miljo, klockcert):
-    dator, _, port, _ = miljo
+def _klocka(port, klockcert, version=navet.MED_SKARMBILD):
     k = ansluten(port, klockcert)
-    k.prata(20, lage=bytes([diktering.SKARMEN]))
+    k.skicka(srv.HEJ, version.to_bytes(4, "big"))
+    k.nasta(srv.LAGE)
+    return k
+
+
+def _om_skarmen(k):
+    k.prata(30, lage=bytes([diktering.SKARMEN]))
     k.skicka(srv.STOPP)
+
+
+def test_skarmen_hela_vagen(miljo, klockcert):
+    dator, sv, port, logg = miljo
+    hk = sv.nav.hk
+    k = _klocka(port, klockcert)
+    k.prata(30, lage=bytes([diktering.SKARMEN]))
+    time.sleep(0.2)
+    assert dator.bilder == 0, "bilden tas när knappen släpps"
+    k.skicka(srv.STOPP)
+    nr, text = k.text(navet.HORDE_BILD)
+    assert text == "Hur går det?" and k.resultat() == diktering.KLAR and dator.bilder == 1
+    time.sleep(0.2)
+    assert hk.fragor == [], "varken frågan eller bilden skickas utan bekräftelse"
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    assert k.text(navet.SVAR) == (nr, "Utmärkt, Mästare.")
+    assert hk.fragor == ["Hur går det?"] and hk.skickade_bilder == [b"bild 1"]
+    assert sv.nav.samtal.bild is None and not dator.handelser, "bilden är borta och Wispr är orört"
+    assert "Hur går det" not in "".join(logg)
+
+
+def test_angrad_skarmbild_kastas(miljo, klockcert):
+    _, sv, port, _ = miljo
+    k = _klocka(port, klockcert)
+    _om_skarmen(k)
+    nr, _ = k.text(navet.HORDE_BILD)
+    k.skicka(srv.HK_KASTA, struct.pack(">H", nr))
+    k.text(navet.TOM)
+    assert sv.nav.samtal.bild is None
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    time.sleep(0.2)
+    assert sv.nav.hk.fragor == []
+
+
+def test_skarmbilden_foljer_inte_med_nasta_fraga(miljo, klockcert):
+    _, sv, port, _ = miljo
+    k = _klocka(port, klockcert)
+    _om_skarmen(k)
+    k.text(navet.HORDE_BILD)
     assert k.resultat() == diktering.KLAR
-    assert [h for h in dator.handelser if h[0] == "ner"] == [("ner", CTRL), ("ner", ALT), ("ner", WIN)]
-    assert [h for h in dator.handelser if h[0] == "upp"] == [("upp", CTRL), ("upp", ALT), ("upp", WIN)]
+    nr, _ = _fraga(k)
+    k.skicka(srv.HK_SKICKA, struct.pack(">H", nr))
+    k.text(navet.SVAR)
+    assert sv.nav.hk.skickade_bilder == [None]
+
+
+def test_skarmen_nekas_nar_det_inte_gar(miljo, klockcert):
+    dator, sv, port, _ = miljo
+    k = _klocka(port, klockcert)
+    dator.last = True
+    _om_skarmen(k)
+    assert k.resultat() == diktering.LAST
+    dator.last = False
+    k.prata(30, lage=bytes([diktering.SKARMEN]))
+    time.sleep(0.2)
+    dator.last = True   # skärmen låses medan du pratar
+    k.skicka(srv.STOPP)
+    assert k.resultat() == diktering.LAST
+    dator.last, dator.bildfel = False, OSError("ingen skärm")
+    _om_skarmen(k)
+    assert k.resultat() == diktering.INGEN_BILD
+    dator.bildfel, sv.nav.hk.pa = None, False
+    _om_skarmen(k)
+    assert k.resultat() == diktering.INGEN_HK
+    assert dator.bilder == 0 and sv.nav.samtal.bild is None and sv.nav.hk.fragor == []
+
+
+def test_gammal_klocka_far_ingen_skarmbild(miljo, klockcert):
+    """Klockapp 1.1 säger inte att skärmbilden följer med, så där får läget vänta på uppdateringen."""
+    dator, _, port, logg = miljo
+    k = _klocka(port, klockcert, 2)
+    _om_skarmen(k)
+    assert k.resultat() == diktering.FEL and dator.bilder == 0
+    assert any("nya klockappen" in r for r in logg)
+
+
+def test_skarmbilden_gloms_nar_klockan_ar_borta(miljo, klockcert, monkeypatch):
+    _, sv, port, _ = miljo
+    k = _klocka(port, klockcert)
+    _om_skarmen(k)
+    k.text(navet.HORDE_BILD)
+    k.s.close()
+    assert vanta(lambda: sv.nav.samtal.till is None)
+    sv.nav.samtal.stada()
+    assert sv.nav.samtal.bild, "en kort stund utan klocka gör inget"
+    monkeypatch.setattr(navet, "GAMMAL", 0)
+    sv.nav.samtal.stada()
+    assert sv.nav.samtal.bild is None
 
 
 def test_okant_lage_stanger(miljo, klockcert):

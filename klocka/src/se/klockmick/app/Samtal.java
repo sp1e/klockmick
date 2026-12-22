@@ -15,12 +15,13 @@ final class Samtal {
     }
 
     static final int TOM = 0, HORDE = 1, VANTAR = 2, SVAR = 3, FEL = 4;
+    private static final int HORDE_BILD = 5;   // som HORDE, och en bild av datorns skärm följer med
 
     private final Vard vard;
     private final Rost rost;
     private int nr, slag = TOM;
     private String text = "";
-    private boolean olast;
+    private boolean olast, medBild;
 
     Samtal(Context c, Vard vard) {
         this.vard = vard;
@@ -39,6 +40,11 @@ final class Samtal {
         return slag == HORDE || slag == SVAR || slag == FEL;
     }
 
+    /** Frågan som väntar på ett ja skickas tillsammans med en bild av datorns skärm. */
+    boolean medBild() {
+        return medBild;
+    }
+
     boolean olast() {
         return olast;
     }
@@ -54,10 +60,11 @@ final class Samtal {
 
     // ---- från datorn
     void nyText(ByteBuffer b) {
-        int nyttSlag = b.get(), nyttNr = b.getShort() & 0xFFFF;
+        int typ = b.get(), nyttSlag = typ == HORDE_BILD ? HORDE : typ, nyttNr = b.getShort() & 0xFFFF;
         String nyText = StandardCharsets.UTF_8.decode(b).toString();
         if (nyttSlag == slag && nyttNr == nr && nyText.equals(text)) return;   // klockan har anslutit på nytt
         rost.tom();
+        medBild = typ == HORDE_BILD;
         slag = nyttSlag;
         nr = nyttNr;
         text = nyText;

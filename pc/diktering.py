@@ -4,6 +4,7 @@ import threading
 import time
 
 import mikrofon
+import skarmbild
 import win
 
 RUTA = 640                # 20 ms ljud
@@ -18,7 +19,7 @@ DIKTERA, SKARMEN, ANTECKNA, HK = range(4)
 
 # Koder till klockan. De åtta första finns sedan version 1.0.
 KLAR, LAST, INGEN_KABEL, INGEN_WISPR, UPPTAGEN, TIDSGRANS, TAPPAD, FEL = range(8)
-FEL_MIKROFON, ANTECKNAT, SENARE, TYST, INGEN_HK, EJ_SPARAD = range(8, 14)
+FEL_MIKROFON, ANTECKNAT, SENARE, TYST, INGEN_HK, EJ_SPARAD, INGEN_BILD = range(8, 15)
 TEXT = {KLAR: "klar", LAST: "datorns skärm är låst", INGEN_KABEL: "den virtuella ljudkabeln saknas",
         INGEN_WISPR: "Wispr Flow är inte igång", UPPTAGEN: "datorn är upptagen (en tangent hålls nere?)",
         TIDSGRANS: "tidsgränsen nådd", TAPPAD: "kontakten bröts", FEL: "ljud- eller tangentfel",
@@ -31,21 +32,15 @@ class Dator:
     def __init__(self, genvagar, ljudsystem):
         self.genvagar = genvagar
         self.tangenter = win.Kortkommando(genvagar.koder["ptt"])
-        self.lens = win.Kortkommando(genvagar.koder["lens"])
         self.mick = win.WisprMick()
         self.ljudsystem = ljudsystem
 
-    def kortkommando(self, lage):
-        return self.lens if lage == SKARMEN else self.tangenter
-
     def stang(self):
-        for k in (self.tangenter, self.lens):
-            k.stang()
+        self.tangenter.stang()
 
     def _folj_wispr(self):
         self.genvagar.las(genast=True)
         self.tangenter.byt(self.genvagar.koder["ptt"])
-        self.lens.byt(self.genvagar.koder["lens"])
 
     def fel_mikrofon(self):
         return mikrofon.wispr_har_fel_mikrofon(self.ljudsystem.mikrofoner())
@@ -58,7 +53,7 @@ class Dator:
             return INGEN_WISPR
         if win.hitta_kabel() is None:
             return INGEN_KABEL
-        if self.tangenter.nere or self.lens.nere or win.modifierare_nere():
+        if self.tangenter.nere or win.modifierare_nere():
             return UPPTAGEN
         self._folj_wispr()
         return None
@@ -72,6 +67,9 @@ class Dator:
     def skarmen_last(self):
         return win.skarmen_last()
 
+    def skarmbild(self):
+        return skarmbild.ta()
+
 
 class Dikterare:
     """Delas av alla anslutningar, så att två dikteringar aldrig kan överlappa."""
@@ -83,14 +81,14 @@ class Dikterare:
     def upptagen(self):
         return self._upptagen.locked()
 
-    def starta(self, svara, lage=DIKTERA):
+    def starta(self, svara):
         """Startar en diktering och returnerar den, eller en hinderkod."""
         if not self._upptagen.acquire(blocking=False):
             return UPPTAGEN
         try:
             hinder = self.dator.hinder()
             if hinder is None:
-                d = Diktering(self, svara, lage)
+                d = Diktering(self, svara)
                 d.start()
                 return d
         except Exception:
@@ -104,10 +102,10 @@ class Dikterare:
 
 
 class Diktering(threading.Thread):
-    def __init__(self, agare, svara, lage):
+    def __init__(self, agare, svara):
         super().__init__(name="diktering", daemon=True)
         self.agare, self.dator, self.svara = agare, agare.dator, svara
-        self.tangenter = self.dator.kortkommando(lage)
+        self.tangenter = self.dator.tangenter
         self.ko = queue.Queue(maxsize=400)  # 8 s; fylls den är något fel och dikteringen avbryts
         self.slut = threading.Event()
         self.orsak = KLAR

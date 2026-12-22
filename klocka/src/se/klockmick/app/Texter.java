@@ -21,6 +21,7 @@ final class Texter {
             case 11: return rad("Hörde inget tal", "");
             case 12: return rad("HK-47 svarar inte", "Är den igång?");
             case 13: return rad("Gick inte att spara", "");
+            case 14: return rad("Ingen skärmbild", "Försök igen");
             default: return rad("Fel på datorn", "");
         }
     }

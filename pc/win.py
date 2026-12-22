@@ -202,7 +202,7 @@ def kortkommando_text(koder):
 
 # ------------------------------------------------------------- Wispr Flow
 
-STANDARD = {"ptt": [0xA2, 0x5B], "lens": [0xA2, 0xA4, 0x5B]}
+STANDARD = {"ptt": [0xA2, 0x5B]}
 
 
 def _wisprs_installningar():
@@ -223,7 +223,7 @@ def _las_kortkommandon():
 
 
 def wispr_kortkommando(handling="ptt"):
-    """Wisprs kommando, annars standarden: Ctrl + Win, med Alt för Lens."""
+    """Wisprs kommando, annars standarden: Ctrl + Win."""
     try:
         return _las_kortkommandon()[handling]
     except (OSError, ValueError):
@@ -259,7 +259,7 @@ class Genvagar:
     def _byt(self, handling, koder):
         if koder == self.koder[handling]:
             return
-        namn = {"ptt": "diktering", "lens": "Lens"}[handling]
+        namn = {"ptt": "diktering"}[handling]
         if tillatet(koder):
             self.koder[handling] = koder
             self.logg("Wisprs kortkommando för %s är %s" % (namn, kortkommando_text(koder)))

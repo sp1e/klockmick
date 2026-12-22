@@ -34,7 +34,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
     private static final int OKANT = -1;
     private static final int GRATT = 0xFF2C2C2E, VITT = 0xFFFFFFFF, SVART = 0xFF000000;
     private static final long[] TYST = {0, 40, 90, 40}, SVARAT = {0, 80, 120, 80};   // paus, vibration, paus, vibration
-    private static final String[] VANTAN = {"Skriver ...", "Frågar ...", "Antecknar ...", "Tolkar ..."};
+    private static final String[] VANTAN = {"Skriver ...", "Tolkar ...", "Antecknar ...", "Tolkar ..."};
     private static final long HALL_MS = 180;        // kortare tryck räknas som en råkad beröring
     private static final long KOD_HALL_MS = 1000;   // koden går inte att visa igen, så den tas bort först efter ett långt tryck
     private static final long KOD_TAND_MS = 300000; // så länge hålls skärmen tänd medan koden skrivs in på datorn
@@ -380,7 +380,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
             visa("Kontakten bröts", "", true);
         } else {
             vantarSvar = true;
-            h.postDelayed(ingetSvar, sant >= Ikoner.ANTECKNA ? TOLK_MS : SVAR_MS);
+            h.postDelayed(ingetSvar, sant != Ikoner.DIKTERA ? TOLK_MS : SVAR_MS);
             rita();
         }
     }
@@ -406,7 +406,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
             int k = kod == Texter.KLAR && tidsgrans ? Texter.TIDSGRANS : kod;
             tidsgrans = false;
             String[] t = Texter.resultat(k);
-            if (k == Texter.KLAR && sant == Ikoner.HK) rita();   // texten att godkänna har redan kommit
+            if (k == Texter.KLAR && fragar(sant)) rita();   // texten att godkänna har redan kommit
             else visa(t[0], t[1], !Texter.lyckat(k));
         });
     }
@@ -454,6 +454,11 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         rita();
     }
 
+    /** Lägena där HK-47 svarar: frågan, väntan och svaret visas i båda. */
+    private static boolean fragar(int lage) {
+        return lage == Ikoner.HK || lage == Ikoner.SKARMEN;
+    }
+
     private boolean datorLast() {
         return dator != OKANT && (dator & LAST) != 0;
     }
@@ -475,7 +480,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         }
         if (nyttSvar) {
             vibreraSvaret();
-            if (val != Ikoner.HK && inspelning == null && !vantarSvar) visa("HK-47 har svarat", "", false);
+            if (!fragar(val) && inspelning == null && !vantarSvar) visa("HK-47 har svarat", "", false);
         }
         if (!framme && !samtal.pagar()) hallKontakten(KVAR_MS);
         rita();
@@ -544,7 +549,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         hallTand(upptagen || (kodTand && !kod.isEmpty()) || hkTand || samtal.later() || mikOnskad != null
                 || uppdatering.pagar());
         boolean ledig = kod.isEmpty() && harMik() && !upptagen && besked.isEmpty() && !uppdatering.pagar();
-        boolean text = ledig && (nyVersion || val == Ikoner.HK && samtal.harText());
+        boolean text = ledig && (nyVersion || fragar(val) && samtal.harText());
         yta.visaText(text);
         if (text) {
             ritaText();
@@ -585,9 +590,9 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
             ritaMikrofonen();
         } else if (val == Ikoner.ANTECKNA) {
             vy.visa(Vy.TEAL, "Anteckna", hall, false);
-        } else if (val == Ikoner.HK && samtal.slag() == Samtal.VANTAR) {
+        } else if (fragar(val) && samtal.slag() == Samtal.VANTAR) {
             vy.visa(Vy.GUL, "HK-47 tänker ...", "Ungefär en minut", false);
-        } else if (val == Ikoner.HK && dator != OKANT && (dator & HK_IGANG) == 0) {
+        } else if (fragar(val) && dator != OKANT && (dator & HK_IGANG) == 0) {
             vy.visa(Vy.GRA, "HK-47 svarar inte", "Är den igång?", false);
         } else if (val == Ikoner.HK) {
             vy.visa(Vy.TEAL, "Fråga HK-47", hall, false);
@@ -624,7 +629,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
             hoger.visa(Ikoner.BOCK, "Installera", Vy.TEAL, SVART, false);
             return;
         }
-        yta.text.visa(slag == Samtal.HORDE ? "Skicka till HK-47?" : "HK-47", samtal.text());
+        yta.text.visa(slag != Samtal.HORDE ? "HK-47" : samtal.medBild() ? "Skicka med skärmbild?" : "Skicka till HK-47?", samtal.text());
         if (slag == Samtal.HORDE) v.visa(Ikoner.KRYSS, "Ångra", GRATT, VITT, false);
         else v.visa(samtal.later() ? Ikoner.STOPP : Ikoner.HOGTALARE, samtal.later() ? "Tysta" : "Läs upp", GRATT, VITT, false);
         hoger.visa(Ikoner.BOCK, slag == Samtal.HORDE ? "Skicka" : "Klar", slag == Samtal.HORDE ? Vy.TEAL : GRATT,

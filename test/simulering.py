@@ -57,14 +57,17 @@ class LatsasDator:
         self.handelser, self.spelat = [], bytearray()
         self.last, self.stopp, self.ljudfel, self.felmick = False, None, False, False
         self.tangenter = win.Kortkommando([0xA2, 0x5B], self._tangent)
-        self.lens = win.Kortkommando([0xA2, 0xA4, 0x5B], self._tangent)
+        self.bilder, self.bildfel = 0, None
         self.mick = LatsasMick()
 
     def nere(self):
-        return self.tangenter.nere or self.lens.nere
+        return self.tangenter.nere
 
-    def kortkommando(self, lage):
-        return self.lens if lage == diktering.SKARMEN else self.tangenter
+    def skarmbild(self):
+        if self.bildfel:
+            raise self.bildfel
+        self.bilder += 1
+        return b"bild %d" % self.bilder
 
     def fel_mikrofon(self):
         return self.felmick
@@ -84,8 +87,7 @@ class LatsasDator:
         return self.last
 
     def stang(self):
-        for k in (self.tangenter, self.lens):
-            k.stang()
+        self.tangenter.stang()
 
 
 class LatsasMikrofoner:
@@ -110,6 +112,7 @@ class LatsasHK:
 
     def __init__(self):
         self.pa, self.hor, self.fragor, self.svaret, self.paus = True, "Hur går det?", [], "Utmärkt, Mästare.", 0.0
+        self.skickade_bilder = []
         self.mp3, self.inlasta = b"\xff\xf3" + bytes(40000), 0
 
     def igang(self):
@@ -123,9 +126,10 @@ class LatsasHK:
         self._kolla()
         return self.hor
 
-    def fraga(self, text):
+    def fraga(self, text, bild=None):
         self._kolla()
         self.fragor.append(text)
+        self.skickade_bilder.append(bild)
         return "c-1"
 
     def svar(self, mid, avbryt):

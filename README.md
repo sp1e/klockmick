@@ -1,8 +1,8 @@
 # Klockmick
 
 Use a Galaxy Watch as the microphone for [Wispr Flow](https://wisprflow.ai) on a Windows PC. Hold the button on the
-watch, talk, let go. Wispr types the text where your cursor is. The same button can save a note or talk to a
-local assistant, and one tap mutes the PC's microphone.
+watch, talk, let go. Wispr types the text where your cursor is. The same button can save a note, talk to a
+local assistant or ask it about your screen, and one tap mutes the PC's microphone.
 
 I built it to dictate away from the laptop without sending my voice unencrypted across the wifi. It has two parts: a watch app in plain Java (44 kB, no Gradle, no libraries) and a
 receiver in Python that uses nothing outside the standard library once the watch is paired.
@@ -51,13 +51,13 @@ Tap one of the five icons under the button, or turn the bezel.
 | Mode | On the watch | On the PC |
 |---|---|---|
 | Dictate | Hold and talk | Wispr types where the cursor is. On a locked PC the dictation becomes a note. |
-| Screen | Hold and ask | The receiver holds down Wispr's Lens shortcut. Lens needs Flow Pro and Command Mode. Without them you get no answer, although the watch shows **Skickat**. |
+| Screen | Hold and ask, then confirm the text | The receiver takes a screenshot when you let go and sends it to HK-47 with your question. The watch shows and reads out the answer. |
 | Note | Hold and talk | The text is added to one Markdown file per day. Works on a locked PC. |
 | HK-47 | Hold and ask, then confirm the text | The question goes to my own assistant, and the watch shows and reads out the answer. |
 | PC microphone | Tap | Mutes or unmutes every physical microphone on the PC. The watch shows which one it is. |
 
 HK-47 is a private server on `127.0.0.1` that turns speech into text, answers questions and reads the answers out loud. It is not
-in this repository. Without it, the HK-47 mode says so and notes wait as encrypted audio. `pc/hk47.py` is about a hundred
+in this repository. Without it, the HK-47 and screen modes say so and notes wait as encrypted audio. `pc/hk47.py` is about 130
 lines, so you can point it at an assistant of your own.
 
 **Both microphones.** Wispr listens to one microphone, and here that is the virtual cable. When you press Wispr's shortcut on the
@@ -121,6 +121,7 @@ When the PC has a newer version of the watch app, the watch offers to install it
 | The PC's microphone is opened behind your back | The receiver opens it only while Wispr's shortcut is down or Wispr is listening, and plays it only into the cable. |
 | The PC's microphone stays muted after a crash | The receiver remembers which microphones it muted and unmutes them at the next start. |
 | A question is sent by mistake | Nothing goes to HK-47 until you have read the text on the watch and confirmed it. |
+| A screenshot shows more than you meant to share | The watch says that a screenshot comes along before you confirm. Until then it exists only in the receiver's memory, and it is dropped if you discard the question. After you confirm, everything on that screen goes to the assistant, which here means Claude, and HK-47 keeps the image with its chat. |
 | A fake update | The watch downloads only from the paired PC and compares a SHA-256. Android accepts only an app signed with the same key. |
 
 The PC's private key is encrypted with a random password, and that password is protected by Windows DPAPI for your user
@@ -149,14 +150,15 @@ TCP port 47810 carries the session. Every frame is one type byte, a two-byte len
 | `0x0A` | Watch to PC | Ask for an app version |
 | `0x10` | PC to watch | Welcome, sent once the watch's key is verified |
 | `0x11` | PC to watch | Pong |
-| `0x13` | PC to watch | Result: sent, locked, no cable, no Wispr, busy, time limit, connection lost, error and a few more |
+| `0x13` | PC to watch | Result: sent, locked, no cable, no Wispr, busy, time limit, connection lost, error, no screenshot and a few more |
 | `0x14` | PC to watch | State: locked, microphone, HK-47, offered app version |
-| `0x15` | PC to watch | HK-47 text: what it heard, waiting, answer or error |
+| `0x15` | PC to watch | HK-47 text: what it heard, with or without a screenshot, waiting, answer or error |
 | `0x16` | PC to watch | The answer as MP3, in pieces |
 | `0x17`, `0x18` | PC to watch | App size and SHA-256, then the app in pieces |
 
 The PC sends `0x14` and up only to a watch that has said hello, so version 1.0 of the watch app still works. Version 1.1 of the
-watch app needs the 1.1 receiver, so update the PC first.
+watch app needs the 1.1 receiver, so update the PC first. Screen mode needs version 1.2 on both, because older watch apps
+don't tell you that a screenshot comes along.
 
 The receiver closes the connection on an unknown type, a wrong length, or audio that arrives faster than real time.
 
@@ -195,7 +197,7 @@ The tests need `pytest` and `cryptography`:
 python -m pytest test
 ```
 
-139 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
+149 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
 relay that flips a byte, a slow handshake, malformed frames, a screen that locks mid-sentence, a lost connection, a crash
 with the microphone muted and an assistant that never answers. They press no keys and open no microphone. The watch app has no unit tests.
 
@@ -211,6 +213,7 @@ with the microphone muted and an assistant that never answers. They press no key
 | `pc/genomslapp.py` | Passes the PC's microphone into the cable |
 | `pc/mikrofon.py`, `pc/com.py` | Mutes microphones through Core Audio, with COM through `ctypes` |
 | `pc/hk47.py`, `pc/anteckningar.py` | The assistant client and the notes |
+| `pc/skarmbild.py` | Screenshot of the monitor with the active window, as PNG through GDI |
 | `pc/uppdatering.py` | The app version the PC offers the watch |
 | `pc/win.py` | Windows calls through `ctypes`: keys, audio, lock state, DPAPI |
 | `pc/natverk.py` | Network approval and signed discovery |
@@ -223,10 +226,11 @@ with the microphone muted and an assistant that never answers. They press no key
 
 - Works since 20 December 2026 on my own setup: Windows 11, Galaxy Watch8, Wispr Flow and VB-CABLE.
 - Windows only.
-- Version 1.1 has been on my watch since 21 December 2026, and dictation works there. Notes, HK-47, the microphone
-  switch and the update from the watch have so far run only in an Android emulator and in the tests.
-- Screen mode does not work for me. My Wispr account is on Flow Basic, and Wispr refuses Lens there. My tests only checked
-  that the shortcut was held down, so they missed it. I am rebuilding the mode to use the HK-47 assistant instead.
+- Version 1.2 has been on my watch since 22 December 2026. The watch updated itself from 1.1. Dictation and screen mode
+  work there. Notes, the HK-47 mode and the microphone switch have so far run only in an Android emulator and in the tests.
+- Screen mode used Wispr Lens in version 1.1 and never worked on Flow Basic, where Wispr refuses Lens. Version 1.2 asks HK-47
+  instead.
+- With several monitors, the screenshot shows the one with the active window.
 - Klockmick has to be open on the watch.
 - Passing the PC's microphone to Wispr requires a running receiver. Quit it, and Wispr only hears the watch.
 

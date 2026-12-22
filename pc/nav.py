@@ -13,7 +13,8 @@ import win
 LAST, MIK_FINNS, MIK_HORS, HK_IGANG = 1, 2, 4, 8
 
 # Vad en HK-47-text är
-TOM, HORDE, VANTAR, SVAR, HK_FEL = range(5)
+TOM, HORDE, VANTAR, SVAR, HK_FEL, HORDE_BILD = range(6)   # HORDE_BILD: en skärmbild följer med frågan
+MED_SKARMBILD = 3       # den första klockappen som säger att skärmbilden följer med
 MAX_TEXT = 12000        # byte, det klockan visar
 MAX_UPPLAST = 1200      # tecken som HK-47 läser upp
 GAMMAL = 1800           # sekunder som ett svar ligger kvar åt klockan
@@ -43,6 +44,7 @@ class Samtal:
         self.hk, self.logg = hk, logg
         self.las = threading.Lock()
         self.nr, self.slag, self.text, self.tid = 0, TOM, "", 0.0
+        self.bild = None   # skärmbilden till en fråga som väntar på ditt ja, bara i minnet
         self.till = None   # klockans anslutning just nu
         self.rost, self.talar = [], False   # delarna av svaret som redan är inlästa
         self.tala_sedan = 0   # numret på ett svar som klockan bad om medan ett annat lästes in
@@ -51,8 +53,7 @@ class Samtal:
         """En klocka har anslutit. Den får det som hände medan den var borta."""
         with self.las:
             self.till = anslutning
-            if self.slag != TOM and time.monotonic() - self.tid > GAMMAL:
-                self.slag, self.text = TOM, ""
+            self._glom_gammalt()
             self._visa()
 
     def koppla_ifran(self, anslutning):
@@ -60,21 +61,31 @@ class Samtal:
             if self.till is anslutning:
                 self.till = None
 
+    def _glom_gammalt(self):
+        if self.slag != TOM and time.monotonic() - self.tid > GAMMAL:
+            self.slag, self.text, self.bild = TOM, "", None
+
+    def stada(self):
+        """En skärmbild ska inte ligga kvar i minnet när klockan aldrig kommer tillbaka."""
+        with self.las:
+            if self.till is None:
+                self._glom_gammalt()
+
     def _visa(self):
         if self.till is not None:
             data = self.text.encode()[:MAX_TEXT].decode(errors="ignore").encode()
-            self.till.skicka_text(self.nr, self.slag, data)
+            self.till.skicka_text(self.nr, HORDE_BILD if self.bild else self.slag, data)
 
-    def _byt(self, slag, text="", nr=None):
+    def _byt(self, slag, text="", nr=None, bild=None):
         """Nytt läge. Är nr angivet gäller det bara om ärendet fortfarande är detsamma."""
         with self.las:
             if nr is not None and nr != self.nr:
                 return False
-            self.slag, self.text, self.tid = slag, text, time.monotonic()
+            self.slag, self.text, self.tid, self.bild = slag, text, time.monotonic(), bild
             self._visa()
             return True
 
-    def hort(self, pcm):
+    def hort(self, pcm, bild=None):
         """Tolkar talet och frågar klockan om det blev rätt. Svarar med koden till klockan."""
         try:
             text = self.hk.tolka(pcm)
@@ -85,7 +96,7 @@ class Samtal:
             return diktering.TYST
         with self.las:
             self.nr, self.rost = self.nr % 65535 + 1, []
-        self._byt(HORDE, text)
+        self._byt(HORDE, text, bild=bild)
         return diktering.KLAR
 
     def kasta(self, nr):
@@ -96,15 +107,15 @@ class Samtal:
         with self.las:
             if nr != self.nr or self.slag != HORDE:
                 return
-            text = self.text
-            self.slag, self.text, self.tid = VANTAR, "", time.monotonic()
+            text, bild = self.text, self.bild
+            self.slag, self.text, self.tid, self.bild = VANTAR, "", time.monotonic(), None
             self._visa()
-        threading.Thread(target=self._fraga, args=(nr, text), name="hk47", daemon=True).start()
+        threading.Thread(target=self._fraga, args=(nr, text, bild), name="hk47", daemon=True).start()
 
-    def _fraga(self, nr, text):
+    def _fraga(self, nr, text, bild):
         try:
-            mid = self.hk.fraga(text)
-            self.logg("HK-47 har fått ett meddelande från klockan")
+            mid = self.hk.fraga(text, bild)
+            self.logg("HK-47 har fått ett meddelande från klockan%s" % (" med en skärmbild" if bild else ""))
             svar = self.hk.svar(mid, lambda: self.nr != nr or self.slag != VANTAR)
             if svar is not None:
                 self._byt(SVAR, svar or "HK-47 svarade utan text.", nr)
@@ -161,15 +172,21 @@ class Nav:
         self._utskrift = None   # tråden som tolkar sparade anteckningar
 
     # ---- från klockan
-    def starta(self, lage, svara):
+    def starta(self, lage, svara, klockversion=1):
         """Tar emot ett nytt tal. Svarar med mottagaren för ljudet eller en hinderkod."""
-        if lage in (diktering.DIKTERA, diktering.SKARMEN):
-            return self.dikterare.starta(svara, lage)
+        if lage == diktering.DIKTERA:
+            return self.dikterare.starta(svara)
         if lage == diktering.ANTECKNA:
             return self._spela_in(lambda pcm, orsak: svara(self._anteckna(pcm)))
+        if lage == diktering.SKARMEN and klockversion < MED_SKARMBILD:
+            self.logg("Fråga skärmen kräver den nya klockappen. Svara Installera när klockan frågar.")
+            return diktering.FEL
         if not self.hk.igang():
             return diktering.INGEN_HK
-        return self._spela_in(lambda pcm, orsak: svara(orsak if orsak == diktering.TAPPAD else self._hort(pcm)))
+        if lage == diktering.SKARMEN and self.dikterare.dator.skarmen_last():
+            return diktering.LAST
+        fraga = self._om_skarmen if lage == diktering.SKARMEN else self._hort
+        return self._spela_in(lambda pcm, orsak: svara(orsak if orsak == diktering.TAPPAD else fraga(pcm)))
 
     def _spela_in(self, klar):
         """En inspelning som räknas tills den är färdigtolkad."""
@@ -186,11 +203,24 @@ class Nav:
                     self._tolkningar -= 1
         return Inspelning(tolka)
 
-    def _hort(self, pcm):
+    def _om_skarmen(self, pcm):
+        """Skärmen fångas när knappen släpps, före tolkningen som tar några sekunder."""
+        if len(pcm) < win.BYTE_PER_SEK // 4:
+            return diktering.TYST
+        if self.dikterare.dator.skarmen_last():
+            return diktering.LAST
+        try:
+            bild = self.dikterare.dator.skarmbild()
+        except Exception as e:   # klockan ska alltid få ett svar
+            self.logg("Skärmbilden gick inte att ta: %s: %s" % (type(e).__name__, e))
+            return diktering.INGEN_BILD
+        return self._hort(pcm, bild)
+
+    def _hort(self, pcm, bild=None):
         if len(pcm) < win.BYTE_PER_SEK // 4:
             return diktering.TYST
         try:
-            return self.samtal.hort(pcm)
+            return self.samtal.hort(pcm, bild)
         except Exception as e:   # klockan ska alltid få ett svar
             self.logg("Fel i samtalet med HK-47: %s: %s" % (type(e).__name__, e))
             return diktering.FEL
@@ -247,6 +277,7 @@ class Nav:
         while not slut.wait(1.0):
             try:
                 self.knapp.vakta()
+                self.samtal.stada()
                 if self.anslutning is not None:
                     self.uppdatera()
                 if time.monotonic() > vanta_ut:

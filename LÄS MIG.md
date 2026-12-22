@@ -1,6 +1,6 @@
 # Klockmick
 
-Håll in knappen på Galaxy Watch, prata och släpp. Wispr Flow på datorn skriver texten där markören står. Klockan kan också spara anteckningar, prata med HK-47 och stänga av datorns mikrofon.
+Håll in knappen på Galaxy Watch, prata och släpp. Wispr Flow på datorn skriver texten där markören står. Klockan kan också spara anteckningar, prata med HK-47, fråga honom om det du har på skärmen och stänga av datorns mikrofon.
 
 ## Första gången
 
@@ -44,12 +44,12 @@ Under knappen finns fem små ikoner. Tryck på en av dem eller vrid på klockans
 | Ikon | Vad du gör | Vad som händer |
 |---|---|---|
 | Mikrofon | Håll in och prata | Wispr skriver texten där markören står. Är datorn låst blir det en anteckning i stället. |
-| Skärm | Håll in och fråga | Kräver Flow Pro och Command Mode i Wispr. Utan dem kommer inget svar, fast klockan visar "Skickat". Läget byggs om. |
+| Skärm | Håll in och fråga | När du släpper tar datorn en bild av skärmen med det aktiva fönstret. Klockan visar vad HK-47 hörde och frågar "Skicka med skärmbild?". Tryck på bocken för att skicka eller krysset för att kasta både frågan och bilden. Svaret kommer på klockan. |
 | Papper | Håll in och prata | Texten läggs i dagens anteckningsfil. Fungerar också när datorn är låst. |
 | Robot | Håll in och fråga | Klockan visar vad HK-47 hörde. Tryck på bocken för att skicka eller krysset för att ångra. Svaret tar ungefär en minut och klockan vibrerar när det kommer. |
 | Överstruken mikrofon | Tryck en gång | Datorns mikrofoner stängs av i alla program. Klockan visar "Du är tyst" eller "Du hörs". Två korta vibrationer betyder avstängd, en lång betyder på. |
 
-**HK-47:s röst** spelas upp av sig själv bara när klockans ljud är på. På vibration och ljudlöst visas texten, och du trycker på högtalaren om du vill höra den. Rösten kommer från ElevenLabs och drar av din kvot där. Den hämtas först när klockan ska spela den.
+**HK-47:s röst** spelas upp av sig själv bara när klockans ljud är på. På vibration och ljudlöst visas texten, och du trycker på högtalaren om du vill höra den. HK-47 gör rösten på datorn. Svarar inte taltjänsten där kommer rösten från ElevenLabs och drar av din kvot. Den hämtas först när klockan ska spela den.
 
 **Anteckningarna** ligger i `.klockmick\anteckningar` i din hemmapp, en fil per dag. HK-47 gör om talet till text. Är HK-47 inte igång sparas ljudet krypterat och skrivs ut när den är tillbaka.
 
@@ -78,6 +78,7 @@ Säger klockan "Ingen uppdatering" varje gång: kör `Installera på klockan.cmd
 | Datorns mikrofon öppnas i smyg | Klockmick öppnar den bara medan Wisprs tangenter hålls ned eller Wispr lyssnar, och ljudet går bara till Wispr. |
 | Datorns mikrofon blir kvar avstängd | Klockmick slår på den igen när programmet avslutas, och vid nästa start om det kraschade. |
 | HK-47 får något du inte menade | Inget skickas förrän du har läst texten på klockan och tryckt på bocken. |
+| Skärmbilden visar mer än du tänkt | Klockan säger att en skärmbild följer med innan du godkänner. Fram till dess finns bilden bara i datorns minne. Godkänner du går allt som syns på skärmen till Claude genom HK-47, och HK-47 sparar bilden tillsammans med chatten. |
 | En falsk uppdatering | Klockan hämtar bara från din parkopplade dator, jämför kontrollsumman, och Android godtar bara appar signerade med samma nyckel. |
 | Texten kommer i fel fönster | Är datorn låst, saknas kabeln eller är Wispr avstängt säger klockan ifrån och datorn skriver inget. Bryts kontakten mitt i en diktering sparas inget ljud till senare. |
 | Rösten hörs i högtalarna | Datorn spelar bara upp i en virtuell ljudkabel. |
@@ -117,6 +118,8 @@ python pc\klockmick.py glöm
 - **"Ljudkabeln saknas":** starta om datorn efter installationen av VB-CABLE.
 - **Ingen text men klockan säger "Skickat":** Wispr lyssnar på fel mikrofon, se avsnitt 3.
 - **Wispr hör inte datorns vanliga mikrofon:** kontrollera att Klockmick är igång och att **Släpp fram datorns mikrofon till Wispr** är ikryssat i menyn.
+- **"Ingen skärmbild":** datorn kunde inte läsa skärmen. Försök igen, och titta annars i loggen.
+- **"Fel på datorn" när du frågar om skärmen:** klockan har kvar version 1.1. Svara ja när den frågar om den nya versionen.
 - **"HK-47 svarar inte":** HK-47 är inte igång, eller så är fel port vald i menyn.
 - **Något annat:** välj **Öppna loggen** i menyn. Det du säger skrivs aldrig i loggen.
 

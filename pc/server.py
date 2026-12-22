@@ -51,6 +51,7 @@ class Anslutning:
         self.stangd = threading.Event()
         self.budget, self.budget_tid = LJUDBUDGET_START, time.monotonic()
         self.ny, self.lage, self.lage_tid, self.hamtningar = False, None, 0.0, 0
+        self.klockversion = 1   # tills klockan har sagt HEJ
 
     def svara(self, typ, data=b""):
         self.ut.put(struct.pack(">BH", typ, len(data)) + data)
@@ -139,7 +140,7 @@ class Anslutning:
                 self.aktiv = None
         elif typ == HEJ:
             if not self.ny:
-                self.ny = True
+                self.ny, self.klockversion = True, int.from_bytes(data, "big")
                 self.nav.ansluten(self)
         elif not self.ny:
             raise Protokollfel("typ %d före HEJ" % typ)
@@ -161,7 +162,7 @@ class Anslutning:
         if self.aktiv:   # en ny START utan STOPP: den gamla är slut
             self.aktiv.avsluta()
             self.aktiv = None
-        resultat = self.nav.starta(lage, self.resultat)
+        resultat = self.nav.starta(lage, self.resultat, self.klockversion)
         if isinstance(resultat, int):
             self.resultat(resultat)
         else:

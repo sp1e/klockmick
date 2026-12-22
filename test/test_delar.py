@@ -1,13 +1,16 @@
 """Prov av datorns delar var för sig: mikrofonknappen, genomsläppet, HK-47-klienten, valen, autostart och menyn."""
+import base64
 import contextlib
 import http.server
 import json
 import os
 import socket
+import struct
 import threading
 import time
 import types
 import wave
+import zlib
 
 import pytest
 
@@ -22,6 +25,7 @@ import installningar
 import mikrofon
 import mottagare
 import server
+import skarmbild
 import win
 
 
@@ -350,6 +354,71 @@ def test_hk_fragor(hk, text, kort):
     assert skickat["med"] == ["hk47"] and skickat["text"] == text + (hk47.KORT if kort else "")
 
 
+def test_hk_far_skarmbilden_fore_fragan(hk):
+    klient, svar, sett = hk
+    svar["/api/bild"], svar["/api/chatt"] = (200, {"bild": "ab.png", "storlek": 3}), (200, {"id": "c-9"})
+    assert klient.fraga("Vad är det här?", b"\x89PNG") == "c-9"
+    assert [s[1] for s in sett] == ["/api/bild", "/api/chatt"] and {s[2] for s in sett} == {"1"}
+    assert base64.b64decode(json.loads(sett[0][4])["data"]) == b"\x89PNG"
+    skickat = json.loads(sett[1][4])
+    assert skickat["bilder"] == ["ab.png"] and skickat["text"] == "Vad är det här?" + hk47.KORT_BILD
+    svar["/api/bild"] = (400, {"fel": "Bilden är för stor"})
+    with pytest.raises(hk47.HKFel, match="för stor"):
+        klient.fraga("igen", b"x")
+    assert len(sett) == 3, "utan skärmbilden skickas inte frågan"
+
+
+# ---- skärmbilden
+
+def _las_png(data):
+    """(bredd, höjd, rader) ur en PNG med ett filter av typ noll."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    i, bitar = 8, {}
+    while i < len(data):
+        n, namn = struct.unpack(">I4s", data[i:i + 8])
+        assert struct.unpack(">I", data[i + 8 + n:i + 12 + n])[0] == zlib.crc32(data[i + 4:i + 8 + n])
+        bitar[namn] = data[i + 8:i + 8 + n]
+        i += 12 + n
+    b, h = struct.unpack(">II", bitar[b"IHDR"][:8])
+    ra = zlib.decompress(bitar[b"IDAT"])
+    assert len(ra) == h * (b * 3 + 1)
+    return b, h, [ra[y * (b * 3 + 1) + 1:(y + 1) * (b * 3 + 1)] for y in range(h)]
+
+
+def test_png_har_ratt_farger_och_rader():
+    # Windows lagrar blå, grön, röd och fyller ut varje rad till jämna fyra byte
+    rad1, rad2 = bytes([1, 2, 3, 4, 5, 6, 7, 8, 9]) + b"\xee" * 3, bytes(range(10, 19)) + b"\xee" * 3
+    b, h, rader = _las_png(skarmbild.png(3, 2, rad1 + rad2))
+    assert (b, h) == (3, 2)
+    assert rader == [bytes([3, 2, 1, 6, 5, 4, 9, 8, 7]), bytes([12, 11, 10, 15, 14, 13, 18, 17, 16])]
+
+
+def test_skarmbilden_krymps_men_forstoras_aldrig():
+    assert skarmbild.passa(1920, 1200, 2560) == (1920, 1200)
+    assert skarmbild.passa(5120, 1440, 2560) == (2560, 720)
+    assert skarmbild.passa(1440, 5120, 1600) == (450, 1600)
+
+
+def test_for_stor_skarmbild_tas_om_mindre(monkeypatch):
+    kanter = []
+    monkeypatch.setattr(win, "skarmen_last", lambda: False)
+    monkeypatch.setattr(skarmbild, "_aktiv_skarm", lambda: (0, 0, 100, 100))
+    monkeypatch.setattr(skarmbild, "_las", lambda yta, kant: kanter.append(kant) or (kant, 0, b""))
+    monkeypatch.setattr(skarmbild, "png", lambda b, h, d: bytes(b))
+    monkeypatch.setattr(skarmbild, "MAX_BYTE", 1600)
+    assert len(skarmbild.ta()) == 1600 and kanter == [2560, 1600]
+    monkeypatch.setattr(skarmbild, "MAX_BYTE", 10)
+    with pytest.raises(win.WinFel, match="för stor"):
+        skarmbild.ta()
+
+
+def test_ingen_skarmbild_av_en_last_skarm(monkeypatch):
+    monkeypatch.setattr(win, "skarmen_last", lambda: True)
+    monkeypatch.setattr(skarmbild, "_las", lambda *a: pytest.fail("skärmen lästes"))
+    with pytest.raises(win.WinFel, match="låst"):
+        skarmbild.ta()
+
+
 def test_hk_svar_paras_ihop_med_fragan(hk):
     klient, svar, _ = hk
     svar["/api/chatt"] = (200, {"leverans": {"c-1": {"hk47": {"status": "svarar"}}}, "svar": [
@@ -475,12 +544,12 @@ def test_nytt_kortkommando_i_wispr_foljs(wispr, monkeypatch):
                        ("modifierare_nere", False)):
         monkeypatch.setattr(win, namn, lambda s=svar: s)
     monkeypatch.setattr(win, "nedtryckta", lambda koder: set(koder) <= nere)
-    assert d.hinder() is None and d.tangenter.koder == [162, 91] and d.lens.koder == win.STANDARD["lens"]
-    skriv(ptt="163+119", lens="163+120")
+    assert d.hinder() is None and d.tangenter.koder == [162, 91]
+    skriv(ptt="163+119")
     nere |= {163, 119}
     assert slapp.nedtryckt() and d.hinder() is None
-    assert d.tangenter.koder == [163, 119] and d.lens.koder == [163, 120]
-    assert "höger Ctrl + F8" in logg[-2]
+    assert d.tangenter.koder == [163, 119]
+    assert "höger Ctrl + F8" in logg[-1]
     for trasigt in ("{", "[]", '{"prefs": {}}'):   # Wispr håller på att skriva filen
         fil.write_text(trasigt)
         assert d.hinder() is None and d.tangenter.koder == [163, 119]
