@@ -17,6 +17,8 @@ LAST, MIK_FINNS, MIK_HORS, HK_IGANG = 1, 2, 4, 8
 TOM, HORDE, VANTAR, SVAR, HK_FEL, HORDE_BILD = range(6)   # HORDE_BILD: en skärmbild följer med frågan
 MED_SKARMBILD = 3       # den första klockappen som säger att skärmbilden följer med
 MED_KLIPP = 4           # den första klockappen som spelar fasta ljud
+MED_KNAPPAR = 5         # den första klockappen som visar egna knappar
+KNAPP_SEK = 0.1         # tätare än så trycks inga knappar, hur klockan än beter sig
 HALSA_SEK = 600         # så ofta får klockan höra att den har hittat datorn
 OPPNAT_SEK = 2.0        # tätare än så svarar datorn inte med ljud när ett läge väljs
 MAX_TEXT = 12000        # byte, det klockan visar
@@ -166,9 +168,10 @@ class Samtal:
 
 
 class Nav:
-    def __init__(self, dikterare, knapp, hk, anteckningar, logg, fasta_ljud=None):
+    def __init__(self, dikterare, knapp, hk, anteckningar, logg, fasta_ljud=None, knappar=None):
         self.dikterare, self.knapp, self.hk, self.logg = dikterare, knapp, hk, logg
-        self.anteckningar, self.fasta_ljud = anteckningar, fasta_ljud
+        self.anteckningar, self.fasta_ljud, self.knappar = anteckningar, fasta_ljud, knappar
+        self._knapplas, self._knapp_tid = threading.Lock(), 0.0
         self.samtal = Samtal(hk, logg, self.lat)
         self._halsad, self._oppnat = None, 0.0
         self.anslutning = None
@@ -283,6 +286,52 @@ class Nav:
             self._oppnat = nu
             self.lat(klipp.REDO)
 
+    # ---- egna knappar
+    def visa_knappar(self, till=None, bara_andrade=False):
+        """Skickar knapparnas namn till klockan: efter hälsningen och igen när filen har sparats."""
+        till = till or self.anslutning
+        if self.knappar is None or till is None or till.klockversion < MED_KNAPPAR:
+            return
+        namn = self.knappar.namn()
+        if not bara_andrade or namn != till.knappnamn:
+            till.skicka_knappar(namn)
+
+    def knapp_tryckt(self, nr, till):
+        """Klockan har tryckt på en egen knapp. Den får alltid en kod till svar."""
+        if self.knappar is None or not self._knapplas.acquire(blocking=False):
+            till.resultat(diktering.INGEN_KNAPP if self.knappar is None else diktering.UPPTAGEN)
+            return
+        threading.Thread(target=self._tryck_knapp, args=(nr, till), name="knapp", daemon=True).start()
+
+    def _tryck_knapp(self, nr, till):
+        try:
+            time.sleep(max(0.0, self._knapp_tid + KNAPP_SEK - time.monotonic()))
+            kod = self._kor_knapp(nr, till)
+            till.resultat(kod)
+            if kod == diktering.INGEN_KNAPP:
+                self.visa_knappar(till)   # filen har ändrats sedan klockan fick knapparna
+        finally:
+            self._knapp_tid = time.monotonic()
+            self._knapplas.release()
+
+    def _kor_knapp(self, nr, till):
+        """Koden till klockan. Inget trycks på en låst dator eller medan en tangent redan hålls nere."""
+        dator = self.dikterare.dator
+        if dator.skarmen_last():
+            return diktering.LAST
+        if dator.upptagen():
+            return diktering.UPPTAGEN
+        knappar = self.knappar.knappar()
+        if nr >= len(knappar) or [k.namn for k in knappar] != till.knappnamn:
+            return diktering.INGEN_KNAPP
+        try:
+            self.knappar.tryck(knappar[nr])
+        except Exception as e:   # klockan ska alltid få ett svar
+            self.logg("Knappen %s gick inte att utföra: %s: %s" % (knappar[nr].namn, type(e).__name__, e))
+            return diktering.KNAPP_FEL
+        self.logg("Knappen %s trycktes från klockan" % knappar[nr].namn)
+        return diktering.KNAPP_KLAR
+
     def hors(self):
         """Läser av om datorns mikrofon är på just nu."""
         self._las_mik()
@@ -317,6 +366,7 @@ class Nav:
                 self.samtal.stada()
                 if self.anslutning is not None:
                     self.uppdatera()
+                    self.visa_knappar(bara_andrade=True)
                 if time.monotonic() > vanta_ut:
                     vanta_ut = time.monotonic() + 60
                     self._skriv_ut_vantande()

@@ -27,7 +27,7 @@ import java.nio.ByteBuffer;
 
 /**
  * Enda skärmen: en stor knapp och fem lägen. Håll in knappen, prata, släpp. Mikrofonen är bara öppen medan knappen
- * hålls. I läget för datorns mikrofon räcker ett tryck.
+ * hålls. I läget för datorns mikrofon räcker ett tryck. Har datorn egna knappar finns ett sjätte läge med dem.
  */
 public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppdatering.Vard {
     private static final int LAST = 1, MIK_FINNS = 2, MIK_HORS = 4, HK_IGANG = 8;   // datorns läge, se nav.py
@@ -42,6 +42,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
     private static final long KOD_TAND_MS = 300000; // så länge hålls skärmen tänd medan koden skrivs in på datorn
     private static final long SVAR_MS = 15000, TOLK_MS = 190000;   // datorn ger tolkningen tre minuter
     private static final long MIK_MS = 3000;
+    private static final long KNAPP_MS = 3000, KLAR_MS = 500;   // väntan på datorn, och så länge lyser en utförd knapp
     private static final long KVAR_MS = 5000;       // så länge hålls kontakten när skärmen har släckts
     private static final long KVAR_HK_MS = 150000;  // och så länge när HK-47 är på väg med ett svar
 
@@ -64,6 +65,8 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
     private float vridning;
     private String besked = "", beskedRad = "", uppdateringsrad = "";
     private boolean beskedFel;
+    private String[] knappar = new String[0];   // namnen på de egna knapparna, som datorn skickade dem
+    private int knappVantar = -1, knappKlar = -1;   // knappen som datorn arbetar med, och den som just blev utförd
     private Intent vantandeFraga;   // Androids ruta om en ny version, när den kom medan appen inte var framme
 
     private final Runnable borja = this::borja;
@@ -103,6 +106,14 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         slutaVanta();
         rita();
     };
+    private final Runnable knappUteblev = () -> {
+        knappVantar = -1;
+        visa("Datorn svarade inte", "", true);
+    };
+    private final Runnable slackKnapp = () -> {
+        knappKlar = -1;
+        rita();
+    };
 
     @Override
     protected void onCreate(Bundle b) {
@@ -116,9 +127,11 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         }
         yta.text.vanster.setOnClickListener(v -> textVanster());
         yta.text.hoger.setOnClickListener(v -> textHoger());
+        yta.knappar.lyssna(this::knapp);
         yta.visaText(false);
         setContentView(yta);
         if (b != null) val = b.getInt("val");
+        if (val == Ikoner.KNAPPAR) val = Ikoner.DIKTERA;   // knapparna finns först när datorn har skickat dem
         samtal = new Samtal(getApplicationContext(), this);
         klipp = new Klipp(getApplicationContext());
         uppdatering = new Uppdatering(getApplicationContext(), this);
@@ -252,7 +265,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         }
         vridning += steg;
         if (Math.abs(vridning) >= 1) {
-            valj(Math.max(0, Math.min(yta.lagen.length - 1, val + (vridning > 0 ? 1 : -1))));
+            valj(Math.max(0, Math.min(antalLagen() - 1, val + (vridning > 0 ? 1 : -1))));
             vridning = 0;
         }
         return true;
@@ -308,7 +321,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
                 if (!vy.traff(e.getX(), e.getY())) return false;
                 if (!harMik()) {
                     oppnaBehorigheter();
-                } else if (val != Ikoner.MIKROFON_AV && redo()) {
+                } else if (val <= Ikoner.HK && redo()) {
                     vy.hallen(true);
                     h.postDelayed(borja, HALL_MS);
                 }
@@ -325,6 +338,50 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
             default:
                 return true;
         }
+    }
+
+    private int antalLagen() {
+        return knappar.length > 0 ? yta.lagen.length : yta.lagen.length - 1;
+    }
+
+    /** En egen knapp. Klockan skickar bara numret och visar svaret; vad knappen gör bestämmer datorn. */
+    private void knapp(int nr) {
+        if (!redo() || knappVantar >= 0 || nr >= knappar.length) return;
+        if (!skicka(Lank.KNAPP, new byte[]{(byte) nr})) {
+            ingenKontakt();
+            return;
+        }
+        knappVantar = nr;
+        knappKlar = -1;
+        h.removeCallbacks(slackKnapp);
+        h.postDelayed(knappUteblev, KNAPP_MS);
+        vibrera(15);
+        rita();
+    }
+
+    private void knappSvar(int kod) {
+        int nr = knappVantar;
+        knappVantar = -1;
+        h.removeCallbacks(knappUteblev);
+        if (kod == Texter.KNAPP_KLAR) {
+            knappKlar = nr;
+            h.postDelayed(slackKnapp, KLAR_MS);
+            vibrera(30);
+            rita();
+        } else {
+            String[] t = Texter.resultat(kod);
+            visa(t[0], t[1], true);
+        }
+    }
+
+    private void nyaKnappar(ByteBuffer b) {
+        knappar = Knappvy.tolka(b);
+        knappVantar = knappKlar = -1;
+        h.removeCallbacks(knappUteblev);
+        yta.knappar.visa(knappar);
+        yta.antal(antalLagen());
+        if (val == Ikoner.KNAPPAR && knappar.length == 0) val = Ikoner.DIKTERA;
+        rita();
     }
 
     private void kodInskriven() {
@@ -410,6 +467,10 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
     @Override
     public void resultat(int kod) {
         h.post(() -> {
+            if (knappVantar >= 0) {   // knappar går bara att trycka när inget tal väntar på svar
+                knappSvar(kod);
+                return;
+            }
             h.removeCallbacks(ingetSvar);
             vantarSvar = false;
             svarat = true;
@@ -431,6 +492,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
                 case Lank.HK_LJUD: samtal.nyttLjud(b); break;
                 case Lank.APP: uppdatering.besked(b); break;
                 case Lank.KLIPP: klipp.bit(b, framme && inspelning == null && !samtal.later()); break;
+                case Lank.KNAPPAR: nyaKnappar(b); break;
                 default: uppdatering.bit(b);
             }
         });
@@ -442,6 +504,8 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         dator = OKANT;
         h.removeCallbacks(mikUteblev);
         mikOnskad = null;
+        h.removeCallbacks(knappUteblev);
+        knappVantar = -1;
         slapp();
         samtal.franskild();
         uppdatering.franskild();
@@ -560,7 +624,7 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
         boolean talar = inspelning != null, upptagen = talar || vantarSvar;
         String kod = minne.kod();
         hallTand(upptagen || (kodTand && !kod.isEmpty()) || hkTand || samtal.later() || mikOnskad != null
-                || uppdatering.pagar());
+                || knappVantar >= 0 || uppdatering.pagar());
         boolean ledig = kod.isEmpty() && harMik() && !upptagen && besked.isEmpty() && !uppdatering.pagar();
         boolean text = ledig && (nyVersion || fragar(val) && samtal.harText());
         yta.visaText(text);
@@ -570,6 +634,9 @@ public class Skarm extends Activity implements Lank.Lyssnare, Samtal.Vard, Uppda
             if (!nyVersion && framme && lage == Lank.ANSLUTEN) samtal.last();
             return;
         }
+        boolean rutor = ledig && val == Ikoner.KNAPPAR && lage == Lank.ANSLUTEN && !datorLast();
+        yta.visaKnappar(rutor);
+        if (rutor) yta.knappar.markera(knappVantar, knappKlar);
         yta.visaLagen(kod.isEmpty() && harMik() && !upptagen && !uppdatering.pagar());
         yta.markera(val, samtal.olast(), dator != OKANT && (dator & MIK_HORS) == 0 && (dator & MIK_FINNS) != 0);
         vy.ikon(talar || vantarSvar ? sant : val);

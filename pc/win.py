@@ -111,7 +111,8 @@ user32.GetAsyncKeyState.restype = ctypes.c_short
 
 WIN = {0x5B, 0x5C}
 MODIFIERARE = {0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5} | WIN
-_UTOKADE = {0xA3, 0xA5} | WIN
+# Höger Ctrl och Alt, Win, pilarna med grannar och mediatangenterna
+_UTOKADE = {0xA3, 0xA5} | WIN | set(range(0x21, 0x29)) | {0x2D, 0x2E} | set(range(0xAD, 0xB4))
 NAMN = {0xA0: "vänster Skift", 0xA1: "höger Skift", 0xA2: "vänster Ctrl", 0xA3: "höger Ctrl", 0xA4: "vänster Alt",
         0xA5: "höger Alt", 0x5B: "vänster Win", 0x5C: "höger Win", 0x20: "Mellanslag"}
 
@@ -220,6 +221,16 @@ def _las_kortkommandon():
     except (KeyError, TypeError, AttributeError) as e:
         raise ValueError("okänt format") from e
     return ut
+
+
+def notetaker_kortkommando():
+    """Tangenterna som startar Notetaker i Wispr, eller None. OSError eller ValueError när filen inte går att tolka."""
+    try:
+        genvagar = json.loads(_wisprs_installningar().read_text("utf-8"))["prefs"]["user"]["shortcuts"]
+        kombo = next((k for k, vad in genvagar.items() if vad == "open_meeting_recorder"), None)
+        return [int(d) for d in kombo.split("+")] if kombo else None
+    except (KeyError, TypeError, AttributeError) as e:
+        raise ValueError("okänt format") from e
 
 
 def wispr_kortkommando(handling="ptt"):

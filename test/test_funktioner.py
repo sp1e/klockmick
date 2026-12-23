@@ -613,3 +613,91 @@ def test_ljuden_ar_begransade(miljo, klockcert, mappar, monkeypatch):
     assert _klipp(_klocka(port, klockcert, MED_KLIPP)) == b"hej"
     k2.skicka(srv.OPPNAT, b"")
     assert stangd(k2), "fel längd bryter kontakten"
+
+
+# ---- egna knappar
+
+@pytest.fixture
+def egna(miljo):
+    """Skriver knappfilen som låtsasnavet läser. Filen tas bort efter testet."""
+    fil = miljo[1].nav.knappar.fil
+
+    def skriv(*poster):
+        fil.write_text(json.dumps(list(poster), ensure_ascii=False), "utf-8")
+    yield skriv
+    fil.unlink(missing_ok=True)
+
+
+def _knappnamn(k):
+    data = k.nasta(srv.KNAPPAR)
+    namn, i = [], 1
+    for _ in range(data[0]):
+        namn.append(data[i + 1:i + 1 + data[i]].decode())
+        i += 1 + data[i]
+    assert i == len(data)
+    return namn
+
+
+def _tryck(k, nr):
+    k.skicka(srv.KNAPP, bytes([nr]))
+    return k.resultat()
+
+
+def test_egna_knappar_hela_vagen(miljo, klockcert, egna):
+    dator, _, port, logg = miljo
+    egna({"namn": "Skrivbord", "tangenter": "win+d"}, {"namn": "Nästa", "tangenter": "nästa"},
+         {"namn": "Sida", "öppna": "https://example.com/a"})
+    k = _klocka(port, klockcert, navet.MED_KNAPPAR)
+    assert _knappnamn(k) == ["Skrivbord", "Nästa", "Sida"]
+    assert _tryck(k, 0) == diktering.KNAPP_KLAR
+    assert dator.handelser == [("ner", 0x5B), ("ner", 0x44), ("upp", 0x44), ("upp", 0x5B)]
+    assert _tryck(k, 1) == diktering.KNAPP_KLAR and dator.handelser[-2:] == [("ner", 0xB0), ("upp", 0xB0)]
+    assert _tryck(k, 2) == diktering.KNAPP_KLAR and dator.oppnade == [("https://example.com/a", ())]
+    assert any("Knappen Skrivbord" in rad for rad in logg)
+
+
+def test_knapp_nekas_nar_det_inte_gar(miljo, klockcert, egna):
+    dator, _, port, logg = miljo
+    egna({"namn": "Skrivbord", "tangenter": "win+d"}, {"namn": "Sida", "öppna": "https://example.com/a"})
+    k = _klocka(port, klockcert, navet.MED_KNAPPAR)
+    assert len(_knappnamn(k)) == 2
+    dator.last = True
+    assert _tryck(k, 0) == diktering.LAST
+    dator.last, dator.stopp = False, diktering.UPPTAGEN   # en tangent hålls redan nere
+    assert _tryck(k, 0) == diktering.UPPTAGEN
+    dator.stopp = None
+    assert _tryck(k, 2) == diktering.INGEN_KNAPP and _tryck(k, 255) == diktering.INGEN_KNAPP
+    dator.oppnafel = OSError("finns inte")
+    assert _tryck(k, 1) == diktering.KNAPP_FEL and any("gick inte att utföra" in rad for rad in logg)
+    assert not dator.handelser and not dator.oppnade, "inget har tryckts eller öppnats"
+    k.skicka(srv.KNAPP, b"")
+    assert stangd(k), "fel längd bryter kontakten"
+
+
+def test_andrad_knappfil_nar_klockan(miljo, klockcert, egna):
+    dator, sv, port, _ = miljo
+    egna({"namn": "Ett", "tangenter": "f13"})
+    k = _klocka(port, klockcert, navet.MED_KNAPPAR)
+    assert _knappnamn(k) == ["Ett"]
+    sv.nav.visa_knappar(bara_andrade=True)
+    assert srv.KNAPPAR not in _typer_till_pong(k), "samma knappar skickas inte igen"
+    egna({"namn": "Två", "tangenter": "f14"}, {"namn": "Ett", "tangenter": "f13"})
+    assert _tryck(k, 0) == diktering.INGEN_KNAPP, "klockan visade en annan knapp på den platsen"
+    assert _knappnamn(k) == ["Två", "Ett"] and not dator.handelser
+    assert _tryck(k, 0) == diktering.KNAPP_KLAR and dator.handelser == [("ner", 0x7D), ("upp", 0x7D)]
+    egna()
+    sv.nav.visa_knappar(bara_andrade=True)   # det vakten gör varje sekund
+    assert _knappnamn(k) == []
+
+
+def test_gammal_klocka_far_inga_knappar(miljo, klockcert, egna):
+    egna({"namn": "Ett", "tangenter": "f13"})
+    k = _klocka(miljo[2], klockcert, navet.MED_KLIPP)   # version 1.3 skulle bryta kontakten av ett okänt meddelande
+    assert srv.KNAPPAR not in _typer_till_pong(k)
+    miljo[1].nav.visa_knappar(bara_andrade=True)
+    assert srv.KNAPPAR not in _typer_till_pong(k)
+
+
+def test_knapp_utan_knappfil(miljo, klockcert):
+    k = _klocka(miljo[2], klockcert, navet.MED_KNAPPAR)
+    assert _knappnamn(k) == [] and _tryck(k, 0) == diktering.INGEN_KNAPP

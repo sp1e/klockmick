@@ -41,7 +41,7 @@ final class Lank {
 
         void resultat(int kod);
 
-        /** LAGE, HK_TEXT, HK_LJUD, APP, APP_BIT eller KLIPP. Längden är kontrollerad. */
+        /** LAGE, HK_TEXT, HK_LJUD, APP, APP_BIT, KLIPP eller KNAPPAR. Längden är kontrollerad. */
         void meddelande(int typ, ByteBuffer data);
     }
 
@@ -49,9 +49,10 @@ final class Lank {
 
     // Klockan -> datorn
     static final int START = 0x01, LJUD = 0x02, STOPP = 0x03, PING = 0x05, HEJ = 0x06, MIK = 0x07, HK_SKICKA = 0x08,
-            HK_KASTA = 0x09, HAMTA = 0x0A, HK_TALA = 0x0B, OPPNAT = 0x0C;
+            HK_KASTA = 0x09, HAMTA = 0x0A, HK_TALA = 0x0B, OPPNAT = 0x0C, KNAPP = 0x0D;
     // Datorn -> klockan
-    static final int LAGE = 0x14, HK_TEXT = 0x15, HK_LJUD = 0x16, APP = 0x17, APP_BIT = 0x18, KLIPP = 0x19;
+    static final int LAGE = 0x14, HK_TEXT = 0x15, HK_LJUD = 0x16, APP = 0x17, APP_BIT = 0x18, KLIPP = 0x19,
+            KNAPPAR = 0x1A;
     private static final int VALKOMMEN = 0x10, PONG = 0x11, RESULTAT = 0x13, MAX_BIT = 16000, MAX_TEXT = 12000;
     private static final byte[] FRAGA = "KMIC?\u0001".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] SVAR = "KMIC!\u0001".getBytes(StandardCharsets.US_ASCII);
@@ -134,6 +135,7 @@ final class Lank {
                 case APP: return n == 40;
                 case APP_BIT: return n > 0 && n <= MAX_BIT;
                 case KLIPP: return n >= 1 && n <= 1 + MAX_BIT;
+                case KNAPPAR: return n >= 1 && n <= Knappvy.MAX_BYTE;
                 default: return false;
             }
         }

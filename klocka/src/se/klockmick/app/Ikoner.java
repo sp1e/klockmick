@@ -5,9 +5,9 @@ import android.graphics.Paint;
 
 /** Ikonerna, ritade med streck så att de är skarpa i alla storlekar. */
 final class Ikoner {
-    /** De fem första är också klockans lägen, i samma ordning som i bågen. */
-    static final int DIKTERA = 0, SKARMEN = 1, ANTECKNA = 2, HK = 3, MIKROFON_AV = 4, BOCK = 5, KRYSS = 6,
-            HOGTALARE = 7, STOPP = 8;
+    /** De sex första är också klockans lägen, i samma ordning som i bågen. De fyra första tar emot tal. */
+    static final int DIKTERA = 0, SKARMEN = 1, ANTECKNA = 2, HK = 3, MIKROFON_AV = 4, KNAPPAR = 5, BOCK = 6,
+            KRYSS = 7, HOGTALARE = 8, STOPP = 9;
 
     private static final Paint LINJE = new Paint(Paint.ANTI_ALIAS_FLAG), FYLL = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -28,6 +28,7 @@ final class Ikoner {
             case SKARMEN: skarm(c, x, y, s); break;
             case ANTECKNA: anteckning(c, x, y, s); break;
             case HK: droid(c, x, y, s); break;
+            case KNAPPAR: rutor(c, x, y, s); break;
             case MIKROFON_AV:
                 mikrofon(c, x, y, s);
                 c.drawLine(x - s * 0.75f, y - s * 0.8f, x + s * 0.75f, y + s * 0.8f, LINJE);
@@ -73,6 +74,15 @@ final class Ikoner {
         c.drawCircle(x - s * 0.33f, y + s * 0.08f, s * 0.16f, FYLL);
         c.drawCircle(x + s * 0.33f, y + s * 0.08f, s * 0.16f, FYLL);
         c.drawLine(x, y - s * 0.5f, x, y - s * 0.9f, LINJE);
+    }
+
+    private static void rutor(Canvas c, float x, float y, float s) {
+        float a = s * 0.3f, d = s * 0.45f;
+        for (int i = -1; i <= 1; i += 2) {
+            for (int j = -1; j <= 1; j += 2) {
+                c.drawRoundRect(x + i * d - a, y + j * d - a, x + i * d + a, y + j * d + a, s * 0.12f, s * 0.12f, FYLL);
+            }
+        }
     }
 
     private static void hogtalare(Canvas c, float x, float y, float s) {

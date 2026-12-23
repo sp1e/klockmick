@@ -16,6 +16,7 @@ import anteckningar  # noqa: E402
 import diktering  # noqa: E402
 import hk47  # noqa: E402
 import identitet  # noqa: E402
+import knappar  # noqa: E402
 import mikrofon  # noqa: E402
 import natverk  # noqa: E402
 import win  # noqa: E402
@@ -58,6 +59,8 @@ class LatsasDator:
         self.last, self.stopp, self.ljudfel, self.felmick = False, None, False, False
         self.tangenter = win.Kortkommando([0xA2, 0x5B], self._tangent)
         self.bilder, self.bildfel = 0, None
+        self.oppnade, self.oppnafel = [], None   # det de egna knapparna har öppnat
+        self.oppna_program, self.framme = set(), []   # program med ett fönster, och de som har tagits fram
         self.mick = LatsasMick()
 
     def nere(self):
@@ -79,6 +82,20 @@ class LatsasDator:
 
     def hinder(self):
         return diktering.LAST if self.last else self.stopp
+
+    def upptagen(self):
+        return self.tangenter.nere or self.stopp == diktering.UPPTAGEN
+
+    def oppna(self, mal, argument=()):
+        if self.oppnafel:
+            raise self.oppnafel
+        self.oppnade.append((mal, tuple(argument)))
+
+    def vaxla(self, exe):
+        if exe not in self.oppna_program:
+            return False
+        self.framme.append(exe)
+        return True
 
     def ljud(self):
         return LatsasLjud(self)
@@ -146,9 +163,13 @@ class LatsasHK:
 
 
 def latsasnav(dator, logg):
+    """Ett nav där inget når den riktiga datorn: de egna knapparna trycker och öppnar bara i låtsasdatorn."""
     hk = LatsasHK()
+    egna = knappar.Knappar(identitet.MAPP / "knappar.json", dator._tangent, dator.oppna, logg,
+                            vaxla=dator.vaxla, lightshot=lambda: [0xDC],
+                            notetaker=lambda: [0x5B, 0xA4, 0x4D])
     return Nav(diktering.Dikterare(dator, logg), mikrofon.Knapp(LatsasMikrofoner(), logg), hk,
-               anteckningar.Anteckningar(hk, logg), logg)
+               anteckningar.Anteckningar(hk, logg), logg, knappar=egna)
 
 
 def main():

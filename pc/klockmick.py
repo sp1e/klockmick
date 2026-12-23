@@ -7,6 +7,7 @@
     python klockmick.py kontroll      kontrollera att allt är på plats
     python klockmick.py nät           godkänn nätet datorn är på just nu
     python klockmick.py ljud          hämta HK-47:s repliker ur ditt eget spel, som fasta ljud på klockan
+    python klockmick.py knappar       visa klockans egna knappar, och skapa filen med exempel första gången
     python klockmick.py glöm          ta bort parkoppling och nycklar
 """
 import sys
@@ -24,6 +25,7 @@ import autostart  # noqa: E402
 import identitet  # noqa: E402
 import installera  # noqa: E402
 import klipp  # noqa: E402
+import knappar  # noqa: E402
 import mikrofon  # noqa: E402
 import mottagare  # noqa: E402
 import natverk  # noqa: E402
@@ -52,6 +54,9 @@ def kontroll():
         (autostart.pa(), "Startar med Windows", "Startar inte med Windows"),
     ]
     ut = [("  OK   " if ok else "  FEL  ") + (ja if ok else nej) for ok, ja, nej in rader]
+    egna, fel = knappar.las()
+    ut.append("  Egna knappar: %s" % (", ".join(k.namn for k in egna) or "inga. Kör: python klockmick.py knappar"))
+    ut.extend("  FEL  %s" % rad for rad in fel)
     if parkopplad:
         ut.append("  Klockans fingeravtryck: " + identitet.fingeravtryck(identitet.klocka_der()))
     return all(r[0] for r in rader), ut
@@ -71,6 +76,8 @@ def main(argv):
         "nät": installera.fraga_om_nat, "nat": installera.fraga_om_nat,
         "autostart": lambda: _autostart(resten[0].lower() if resten else "på"),
     }
+    if val == "knappar" and not resten:
+        return knappar.kor()
     if val == "ljud" and len(resten) <= 1:
         return klipp.kor(resten[0] if resten else None)
     if resten and (val != "autostart" or len(resten) > 1 or resten[0].lower() not in ("på", "pa", "av")):

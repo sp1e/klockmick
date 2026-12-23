@@ -20,6 +20,7 @@ DIKTERA, SKARMEN, ANTECKNA, HK = range(4)
 # Koder till klockan. De åtta första finns sedan version 1.0.
 KLAR, LAST, INGEN_KABEL, INGEN_WISPR, UPPTAGEN, TIDSGRANS, TAPPAD, FEL = range(8)
 FEL_MIKROFON, ANTECKNAT, SENARE, TYST, INGEN_HK, EJ_SPARAD, INGEN_BILD = range(8, 15)
+KNAPP_KLAR, INGEN_KNAPP, KNAPP_FEL = range(15, 18)   # egna knappar, se knappar.py
 TEXT = {KLAR: "klar", LAST: "datorns skärm är låst", INGEN_KABEL: "den virtuella ljudkabeln saknas",
         INGEN_WISPR: "Wispr Flow är inte igång", UPPTAGEN: "datorn är upptagen (en tangent hålls nere?)",
         TIDSGRANS: "tidsgränsen nådd", TAPPAD: "kontakten bröts", FEL: "ljud- eller tangentfel",
@@ -53,10 +54,14 @@ class Dator:
             return INGEN_WISPR
         if win.hitta_kabel() is None:
             return INGEN_KABEL
-        if self.tangenter.nere or win.modifierare_nere():
+        if self.upptagen():
             return UPPTAGEN
         self._folj_wispr()
         return None
+
+    def upptagen(self):
+        """Sant när en tangent redan hålls nere, av en diktering eller av dig. Då skulle ett tryck bli ett annat."""
+        return self.tangenter.nere or win.modifierare_nere()
 
     def ljud(self):
         kabel = win.hitta_kabel()

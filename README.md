@@ -14,6 +14,7 @@ This README covers the same ground in English.
 
 - [How it works](#how-it-works)
 - [The five modes](#the-five-modes)
+- [Your own buttons](#your-own-buttons)
 - [Requirements](#requirements)
 - [Setup](#setup)
 - [Daily use](#daily-use)
@@ -100,15 +101,57 @@ keyboard, the receiver opens the PC's own microphone and passes it into the cabl
 **The PC can't reach the watch?** Compare the network names. `Home 5` and `Home 2.4` are two networks. With both devices
 on 5 GHz my PC never got an answer from the watch, and moving the PC to 2.4 GHz solved it at once.
 
+## Your own buttons
+
+A sixth icon joins the arc when `~/.klockmick/knappar.json` holds at least one button. Pick it, and up to six buttons
+take the place of the big one. A tap makes the PC press a shortcut, start a program or open a web address. The button
+turns green when the PC has done it.
+
+```json
+[
+  {"namn": "Skrivbord", "tangenter": "win+d"},
+  {"namn": "Spela", "tangenter": "spela"},
+  {"namn": "Kalkylator", "öppna": "calc.exe"}
+]
+```
+
+`python pc\klockmick.py knappar` creates the file with six examples and lists what each button does. Save the file, and the
+watch has the new buttons within two seconds. Neither the receiver nor the watch app needs a restart.
+
+| Field | Value |
+|---|---|
+| `namn` | The text on the button, at most 10 characters |
+| `tangenter` | Keys joined by `+`: `ctrl`, `alt`, `shift`, `win` and at most one more key |
+| `öppna` | A program, file or folder (full path, or a program name found in `PATH`), or an `http`/`https` address |
+| `argument` | Optional list of up to 8 arguments, for an `.exe` only |
+| `växla till` | Optional file name of a program, such as `claude.exe`. If it has a window, the button brings it to the front. Otherwise the button opens what `öppna` says. |
+
+```json
+{"namn": "Claude", "växla till": "claude.exe", "öppna": "claude-desktop.exe"}
+{"namn": "Skärmklipp", "tangenter": "lightshot"}
+{"namn": "Notetaker", "tangenter": "notetaker"}
+```
+
+`"tangenter": "lightshot"` presses the shortcut set in [Lightshot](https://app.prntscr.com/), read from its settings at each
+tap. If Lightshot isn't running, the receiver starts it and waits until it listens.
+
+`"tangenter": "notetaker"` presses the shortcut set for Notetaker in Wispr Flow, which starts Notetaker or joins your
+meeting. A second tap doesn't stop the recording. Stop it in Wispr. If Wispr isn't running, the watch says so.
+
+A button has either `tangenter` or `öppna`. The keys go by their Swedish names: `enter`, `esc`, `tab`, `mellanslag`,
+`backspace`, `delete`, `insert`, `home`, `end`, `pgup`, `pgdn`, `vänster`, `höger`, `upp`, `ner`, `spela`, `nästa`, `förra`,
+`ljud av`, `volym upp`, `volym ner` and `f1` to `f24`. A letter or a digit needs `ctrl`, `alt` or `win`, so a button can't
+type text. The receiver skips a button it can't read and names the fault in the log and in `kontroll`.
+
 ## Daily use
 
 The receiver starts with Windows and sits as an icon in the notification area. The first time, double-click
-`Starta Klockmick.cmd`.
+`Starta Klockmick.cmd`. The file only works inside its folder, so make a shortcut to it instead of a copy.
 
 1. Put the cursor where you want the text.
 2. Open Klockmick on the watch. Hold the button until the watch vibrates, talk, and let go.
 
-One dictation can last just under two minutes. The icon's menu has the microphone switch, the notes, the log, pause, autostart and a
+One dictation can last just under two minutes. The icon's menu has the microphone switch, the notes, the log, your own buttons, pause, autostart and a
 check that everything is in place.
 
 When the PC has a newer version of the watch app, the watch offers to install it. That needs no developer settings.
@@ -130,6 +173,7 @@ When the PC has a newer version of the watch app, the watch offers to install it
 | The PC's microphone stays muted after a crash | The receiver remembers which microphones it muted and unmutes them at the next start. |
 | A question is sent by mistake | Nothing goes to HK-47 until you have read the text on the watch and confirmed it. |
 | A screenshot shows more than you meant to share | The watch says that a screenshot comes along before you confirm. Until then it exists only in the receiver's memory, and it is dropped if you discard the question. After you confirm, everything on that screen goes to the assistant, which here means Claude, and HK-47 keeps the image with its chat. |
+| A button on the watch does more than you set up | The watch knows only the buttons' names and sends only a button's number. What a button does is read from a file on the PC. A button presses one shortcut and can't type text, starts programs without a shell, and opens only `http` and `https` addresses. Nothing is pressed on a locked PC or while you hold a key. |
 | A fake update | The watch downloads only from the paired PC and compares a SHA-256. Android accepts only an app signed with the same key. |
 
 The PC's private key is encrypted with a random password, and that password is protected by Windows DPAPI for your user
@@ -157,6 +201,7 @@ TCP port 47810 carries the session. Every frame is one type byte, a two-byte len
 | `0x08`, `0x09`, `0x0B` | Watch to PC | Send, discard or read out the HK-47 text with this number |
 | `0x0A` | Watch to PC | Ask for an app version |
 | `0x0C` | Watch to PC | The HK-47 or screen mode was picked |
+| `0x0D` | Watch to PC | One of your own buttons was tapped, with its number |
 | `0x10` | PC to watch | Welcome, sent once the watch's key is verified |
 | `0x11` | PC to watch | Pong |
 | `0x13` | PC to watch | Result: sent, locked, no cable, no Wispr, busy, time limit, connection lost, error, no screenshot and a few more |
@@ -165,10 +210,11 @@ TCP port 47810 carries the session. Every frame is one type byte, a two-byte len
 | `0x16` | PC to watch | The answer as MP3, in pieces |
 | `0x17`, `0x18` | PC to watch | App size and SHA-256, then the app in pieces |
 | `0x19` | PC to watch | A fixed sound, in pieces |
+| `0x1A` | PC to watch | The names of your own buttons |
 
 The PC sends `0x14` and up only to a watch that has said hello, so version 1.0 of the watch app still works. Version 1.1 of the
 watch app needs the 1.1 receiver, so update the PC first. Screen mode needs version 1.2 on both, because older watch apps
-don't tell you that a screenshot comes along. Fixed sounds need version 1.3 on both.
+don't tell you that a screenshot comes along. Fixed sounds need version 1.3 on both, and your own buttons need 1.4 on both.
 
 The receiver closes the connection on an unknown type, a wrong length, or audio that arrives faster than real time.
 
@@ -187,6 +233,7 @@ to pass the TLS check.
 | `python pc\klockmick.py kontroll` | Checks Wispr, shortcut, cable, microphones, HK-47, pairing and network. Presses no keys |
 | `python pc\klockmick.py nät` | Approves the network you are on |
 | `python pc\klockmick.py ljud [game folder]` | Copies HK-47's lines from your own Knights of the Old Republic into `~/.klockmick/ljud` |
+| `python pc\klockmick.py knappar` | Lists your own buttons, and creates `~/.klockmick/knappar.json` with examples the first time |
 | `python pc\klockmick.py glöm` | Deletes the pairing, the PC's keys and the approved networks |
 
 ## Build and test
@@ -208,7 +255,7 @@ The tests need `pytest` and `cryptography`:
 python -m pytest test
 ```
 
-157 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
+198 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
 relay that flips a byte, a slow handshake, malformed frames, a screen that locks mid-sentence, a lost connection, a crash
 with the microphone muted and an assistant that never answers. They press no keys and open no microphone. The watch app has no unit tests.
 
@@ -225,6 +272,8 @@ with the microphone muted and an assistant that never answers. They press no key
 | `pc/mikrofon.py`, `pc/com.py` | Mutes microphones through Core Audio, with COM through `ctypes` |
 | `pc/hk47.py`, `pc/anteckningar.py` | The assistant client and the notes |
 | `pc/klipp.py` | Fixed sounds: picks a clip for a moment and copies the lines from the game |
+| `pc/knappar.py` | Your own buttons: reads the file, presses the shortcut or opens the target |
+| `pc/program.py` | Brings an open program to the front and reads the shortcuts of Lightshot and Wispr Notetaker |
 | `pc/skarmbild.py` | Screenshot of the monitor with the active window, as PNG through GDI |
 | `pc/uppdatering.py` | The app version the PC offers the watch |
 | `pc/win.py` | Windows calls through `ctypes`: keys, audio, lock state, DPAPI |
@@ -242,6 +291,8 @@ with the microphone muted and an assistant that never answers. They press no key
   work there. Notes, the HK-47 mode and the microphone switch have so far run only in an Android emulator and in the tests.
 - Version 1.3 adds the fixed sounds and the droid filter. It has been on my watch since 22 December 2026, and the fixed sound
   plays there when I open the HK-47 mode. The other six occasions have so far run only in an Android emulator and in the tests.
+- Version 1.4 adds your own buttons. They work on the same watch: a button that presses `win+d` and one that starts
+  Lightshot have been tapped there.
 - Screen mode used Wispr Lens in version 1.1 and never worked on Flow Basic, where Wispr refuses Lens. Version 1.2 asks HK-47
   instead.
 - With several monitors, the screenshot shows the one with the active window.

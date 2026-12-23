@@ -71,9 +71,47 @@ Ligger flera klipp i en mapp väljer Klockmick ett av dem, aldrig samma två gå
 
 **Datorns vanliga mikrofon** fungerar med Wispr som förut. Wispr ska stå kvar på CABLE Output, och Klockmick släpper fram datorns mikrofon när du trycker ned Wisprs tangenter. Det kräver att Klockmick är igång.
 
+## Egna knappar
+
+Du kan lägga upp till sex egna knappar på klockan. En knapp trycker ett kortkommando på datorn, startar ett program eller öppnar en webbadress.
+
+1. Klicka på mikrofonen bredvid datorns klocka och välj **Ändra klockans knappar**. Filen `.klockmick\knappar.json` i din hemmapp öppnas i Anteckningar. Första gången innehåller den sex exempel.
+2. Ändra, lägg till eller ta bort rader och spara med Ctrl+S. Klockan har de nya knapparna inom två sekunder. Du behöver inte starta om något.
+3. På klockan: tryck på ikonen med fyra rutor längst till höger i bågen. Knapparna visas i stället för den stora knappen. Tryck på en av dem. Knappen blir grön när datorn har gjort det.
+
+```json
+[
+  {"namn": "Skrivbord", "tangenter": "win+d"},
+  {"namn": "Spela", "tangenter": "spela"},
+  {"namn": "Kalkylator", "öppna": "calc.exe"}
+]
+```
+
+| Fält | Värde |
+|---|---|
+| `namn` | Texten på knappen, högst 10 tecken |
+| `tangenter` | Tangenter med `+` emellan: `ctrl`, `alt`, `shift`, `win` och högst en tangent till |
+| `öppna` | Ett program, en fil eller en mapp (hela sökvägen, eller ett programnamn som Windows hittar), eller en adress som börjar med `http://` eller `https://` |
+| `argument` | Valfri lista med högst 8 argument, bara till en `.exe` |
+| `växla till` | Valfritt: programmets filnamn, till exempel `claude.exe`. Har programmet ett fönster tas det fram. Annars öppnas det som står i `öppna`. |
+
+```json
+{"namn": "Claude", "växla till": "claude.exe", "öppna": "claude-desktop.exe"}
+{"namn": "Skärmklipp", "tangenter": "lightshot"}
+{"namn": "Notetaker", "tangenter": "notetaker"}
+```
+
+`"tangenter": "lightshot"` trycker det kortkommando som är inställt i Lightshot. Är Lightshot inte igång startar datorn det först.
+
+`"tangenter": "notetaker"` trycker det kortkommando som är inställt för Notetaker i Wispr Flow. Wispr startar då Notetaker eller går med i ditt möte. Ett tryck till stoppar inte inspelningen, det gör du i Wispr. Är Wispr inte igång säger klockan det.
+
+En knapp har `tangenter` eller `öppna`. Tangenterna heter `enter`, `esc`, `tab`, `mellanslag`, `backspace`, `delete`, `insert`, `home`, `end`, `pgup`, `pgdn`, `vänster`, `höger`, `upp`, `ner`, `spela`, `nästa`, `förra`, `ljud av`, `volym upp`, `volym ner` och `f1` till `f24`. En bokstav eller siffra kräver `ctrl`, `alt` eller `win`, så en knapp kan inte skriva text. I en sökväg skrivs varje bakstreck dubbelt: `"C:\\Program\\app.exe"`.
+
+Ikonen med fyra rutor finns bara när filen har minst en knapp. En knapp som Klockmick inte kan läsa hoppas över, och felet står i loggen och i kommandot `kontroll`. Är datorn låst säger klockan "Datorn är låst" och inget trycks.
+
 ## Ikonen i aktivitetsfältet
 
-Klicka på mikrofonen bredvid datorns klocka. I menyn kan du stänga av mikrofonen, öppna anteckningarna och loggen, välja vilken HK-47 klockan pratar med, pausa, avsluta och bestämma om Klockmick ska starta med Windows.
+Klicka på mikrofonen bredvid datorns klocka. I menyn kan du stänga av mikrofonen, öppna anteckningarna och loggen, ändra klockans knappar, välja vilken HK-47 klockan pratar med, pausa, avsluta och bestämma om Klockmick ska starta med Windows.
 
 ## Nya versioner på klockan
 
@@ -95,6 +133,7 @@ Säger klockan "Ingen uppdatering" varje gång: kör `Installera på klockan.cmd
 | Datorns mikrofon blir kvar avstängd | Klockmick slår på den igen när programmet avslutas, och vid nästa start om det kraschade. |
 | HK-47 får något du inte menade | Inget skickas förrän du har läst texten på klockan och tryckt på bocken. |
 | Skärmbilden visar mer än du tänkt | Klockan säger att en skärmbild följer med innan du godkänner. Fram till dess finns bilden bara i datorns minne. Godkänner du går allt som syns på skärmen till Claude genom HK-47, och HK-47 sparar bilden tillsammans med chatten. |
+| En knapp på klockan gör mer än du bestämt | Klockan känner bara till knapparnas namn och skickar bara knappens nummer. Vad knappen gör står i en fil på datorn. En knapp trycker ett kortkommando och kan inte skriva text, startar program utan kommandotolk och öppnar bara adresser med http eller https. Inget trycks på en låst dator eller medan du håller en tangent. |
 | En falsk uppdatering | Klockan hämtar bara från din parkopplade dator, jämför kontrollsumman, och Android godtar bara appar signerade med samma nyckel. |
 | Texten kommer i fel fönster | Är datorn låst, saknas kabeln eller är Wispr avstängt säger klockan ifrån och datorn skriver inget. Bryts kontakten mitt i en diktering sparas inget ljud till senare. |
 | Rösten hörs i högtalarna | Datorn spelar bara upp i en virtuell ljudkabel. |
@@ -125,6 +164,12 @@ Hämta HK-47:s repliker ur ditt eget KOTOR 1 till de fasta ljuden. Hittar Klockm
 python pc\klockmick.py ljud
 ```
 
+Visa klockans egna knappar och vad de gör. Första gången skapas filen med exempel:
+
+```powershell
+python pc\klockmick.py knappar
+```
+
 Ta bort parkopplingen, till exempel om du tappar klockan:
 
 ```powershell
@@ -134,7 +179,7 @@ python pc\klockmick.py glöm
 ## Om det strular
 
 - **"Datorn når inte klockan" vid installationen:** jämför nätnamnet på klockan (**Inställningar → Anslutningar → Wi-Fi**) med datorns. Skiljer de sig: byt nät på datorn. Är de lika: slå på valet som stänger av automatiskt Wi-Fi under **Inställningar → Utvecklaralternativ** (på engelska **Turn off automatic Wi-Fi**) och stäng av Bluetooth på klockan medan du installerar. Hjälper inte det och båda är på 5-nätet: flytta datorn till 2.4-nätet. Med båda på 5 fick datorn aldrig kontakt när Klockmick provades, med datorn på 2.4 gick det direkt.
-- **Klockan söker datorn:** klicka på mikrofonen i aktivitetsfältet. Den översta raden säger vad som är fel. Saknas ikonen: dubbelklicka på `Starta Klockmick.cmd`. Frågar Windows om brandväggen första gången: tillåt Python på den nätverkstyp som ditt hemnät har. Klickade du bort frågan: öppna **Windows-säkerhet → Brandvägg och nätverksskydd → Tillåt en app genom brandväggen**, klicka på **Ändra inställningar** och kryssa i Python för den nätverkstypen. Mottagaren körs av `pythonw.exe`, som behöver en egen tillåtelse.
+- **Klockan söker datorn:** klicka på mikrofonen i aktivitetsfältet. Den översta raden säger vad som är fel. Saknas ikonen: dubbelklicka på `Starta Klockmick.cmd`. Filen fungerar bara i sin egen mapp, så gör en genväg om du vill ha den på skrivbordet. Frågar Windows om brandväggen första gången: tillåt Python på den nätverkstyp som ditt hemnät har. Klickade du bort frågan: öppna **Windows-säkerhet → Brandvägg och nätverksskydd → Tillåt en app genom brandväggen**, klicka på **Ändra inställningar** och kryssa i Python för den nätverkstypen. Mottagaren körs av `pythonw.exe`, som behöver en egen tillåtelse.
 - **Ikonen säger "Porten är upptagen":** en äldre Klockmick är igång i ett eget fönster. Stäng fönstret, så tar den nya över inom fem sekunder.
 - **"Datorn är upptagen":** en Ctrl-, Alt-, Skift- eller Windows-tangent hålls nere, eller så pågår en diktering.
 - **"Ljudkabeln saknas":** starta om datorn efter installationen av VB-CABLE.

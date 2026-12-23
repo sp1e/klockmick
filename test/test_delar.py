@@ -23,8 +23,10 @@ import hk47
 import ikon
 import installningar
 import klipp
+import knappar
 import mikrofon
 import mottagare
+import program
 import server
 import skarmbild
 import win
@@ -754,3 +756,230 @@ def test_kommandot_ljud_sager_vad_som_hande(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(klipp, "MAPP", tmp_path / "ljud")
     monkeypatch.setattr(klipp, "SPELMAPPAR", ())
     assert klipp.kor() == 1 and "Hittade inte" in capsys.readouterr().out
+
+
+# ---- egna knappar
+@pytest.mark.parametrize("text, koder", [
+    ("win+d", [0x5B, 0x44]), ("Ctrl + Shift + M", [0xA2, 0xA0, 0x4D]), ("spela", [0xB3]), ("nästa", [0xB0]),
+    ("nasta", [0xB0]), ("ljud  av", [0xAD]), ("alt+f4", [0xA4, 0x73]), ("f24", [0x87]), ("ctrl+1", [0xA2, 0x31]),
+    ("shift+vänster", [0xA0, 0x25]), ("win", [0x5B]), ("mellanslag", [0x20])])
+def test_tangenter_tolkas(text, koder):
+    assert knappar.tolka_tangenter(text) == koder
+
+
+@pytest.mark.parametrize("text", ["a", "shift+a", "7", "ctrl+a+b", "ctrl+ctrl+a", "f25", "ctrl+å", "", "ctrl+", "hej",
+                                  "ctrl+ab", "win+lås"])
+def test_tangenter_som_skulle_skriva_text_nekas(text):
+    with pytest.raises(knappar.Knappfel):
+        knappar.tolka_tangenter(text)
+
+
+def test_tangenterna_slapps_fast_ett_tryck_gar_fel():
+    tryckta = []
+
+    def skicka(vk, upp):
+        tryckta.append((vk, upp))
+        if (vk, upp) == (0x44, False):
+            raise win.WinFel("låtsasfel")
+    with pytest.raises(win.WinFel):
+        knappar.tryck_tangenter([0x5B, 0xA0, 0x44], skicka)
+    assert tryckta[3:] == [(0x44, True), (0xA0, True), (0x5B, True)], "allt som trycktes ned är släppt"
+
+
+def test_knappfilen_las_och_fel_hoppas_over(tmp_path):
+    fil = tmp_path / "knappar.json"
+    assert knappar.las(fil) == ([], []), "utan fil finns inga knappar och inget fel"
+    poster = [{"namn": "Ett", "tangenter": "win+d"}, {"namn": "Skriver", "tangenter": "a"}, "inget objekt",
+              {"namn": "Ett", "tangenter": "f5"}, {"namn": "För långt namn", "tangenter": "f5"},
+              {"namn": "Båda", "tangenter": "f5", "öppna": "calc.exe"}, {"namn": "Inget"},
+              {"namn": "Okänt", "tangenter": "f5", "kör": "x"}, {"namn": "Skal", "öppna": "cmd /c dir"},
+              {"namn": "Schema", "öppna": "file://c/x"}, {"namn": "Arg", "öppna": "https://example.com", "argument": ["x"]},
+              {"namn": "Tangentarg", "tangenter": "f5", "argument": ["x"]}, {"namn": "Rel", "öppna": "mapp\\x.exe"},
+              {"namn": "Tom", "öppna": ""}, {"namn": " ", "tangenter": "f5"}, {"namn": 7, "tangenter": "f5"}]
+    fil.write_bytes(b"\xef\xbb\xbf" + json.dumps(poster, ensure_ascii=False).encode())   # Anteckningar sparar med BOM
+    egna, fel = knappar.las(fil)
+    assert [k.namn for k in egna] == ["Ett"] and len(fel) == len(poster) - 1
+    assert fel[0].startswith("Knapp 2:") and "finns redan" in fel[2]
+    fil.write_text(json.dumps([{"namn": "K%d" % i, "tangenter": "f%d" % i} for i in range(1, 9)]), "utf-8")
+    egna, fel = knappar.las(fil)
+    assert len(egna) == knappar.MAX_KNAPPAR and len(fel) == 2 and "högst" in fel[0]
+    for trasig in ("{", '{"namn": "x"}', "\xff"):
+        fil.write_bytes(trasig.encode("latin-1"))
+        assert knappar.las(fil)[0] == [] and len(knappar.las(fil)[1]) == 1
+
+
+def test_vaxla_till_och_lightshot_i_filen(tmp_path):
+    exe = tmp_path / "app.exe"
+    exe.write_bytes(b"MZ")
+    fil = tmp_path / "knappar.json"
+    ratt = [{"namn": "App", "växla till": "riktig.exe", "öppna": str(exe)}, {"namn": "Klipp", "tangenter": "Lightshot"}]
+    fel = [{"namn": "Utan", "växla till": "riktig.exe"}, {"namn": "Väg", "växla till": "c:\\x\\a.exe", "öppna": str(exe)},
+           {"namn": "Typ", "växla till": 7, "öppna": str(exe)}, {"namn": "Skript", "växla till": "a.cmd", "öppna": str(exe)},
+           {"namn": "Tangent", "växla till": "a.exe", "tangenter": "f5"},
+           {"namn": "Webb", "växla till": "a.exe", "öppna": "https://example.com"}]
+    fil.write_text(json.dumps(ratt + fel, ensure_ascii=False), "utf-8")
+    egna, felrader = knappar.las(fil)
+    assert [k.namn for k in egna] == ["App", "Klipp"] and len(felrader) == len(fel)
+    d = LatsasDator()
+    try:
+        k = knappar.Knappar(fil, d._tangent, d.oppna, vaxla=d.vaxla, lightshot=lambda: [0xDC])
+        k.tryck(egna[0])
+        assert d.oppnade == [(str(exe), ())] and not d.framme, "programmet är stängt och startas"
+        d.oppna_program.add("riktig.exe")
+        k.tryck(egna[0])
+        assert len(d.oppnade) == 1 and d.framme == ["riktig.exe"], "programmet är öppet och tas fram"
+        k.tryck(egna[1])
+        assert [h for h in d.handelser if 0xDC in h] == [("ner", 0xDC), ("upp", 0xDC)]
+    finally:
+        d.stang()
+
+
+class LatsasFonster:
+    """Windows med ett fönster som kommer fram först efter några försök."""
+
+    def __init__(self, forsok):
+        self.kvar, self.framme, self.minimerat, self.aterstallt = forsok, 1, True, False
+
+    def IsIconic(self, hwnd):
+        return self.minimerat
+
+    def ShowWindowAsync(self, hwnd, hur):
+        self.aterstallt = hur == 9
+
+    def GetForegroundWindow(self):
+        return self.framme
+
+    def SetForegroundWindow(self, hwnd):
+        self.kvar -= 1
+        if self.kvar == 0:
+            self.framme = hwnd
+
+
+def test_vaxla_tar_fram_fonstret(monkeypatch):
+    monkeypatch.setattr(program, "_far_byta_fonster", lambda: None)
+    monkeypatch.setattr(program, "FRAM_SEK", 0.3)
+    monkeypatch.setattr(program, "hitta_fonster", lambda exe: None)
+    assert program.vaxla("a.exe") is False
+    monkeypatch.setattr(program, "hitta_fonster", lambda exe: 77)
+    w = LatsasFonster(2)
+    monkeypatch.setattr(program, "_user32", w)
+    assert program.vaxla("a.exe") and w.framme == 77 and w.aterstallt
+    monkeypatch.setattr(program, "_user32", LatsasFonster(1000))
+    with pytest.raises(program.Programfel):
+        program.vaxla("a.exe")
+
+
+def test_fonster_soks_i_riktiga_windows():
+    assert program.hitta_fonster("finns-inte-alls.exe") is None
+
+
+def test_lightshot_trycker_aldrig_en_tangent_som_ingen_lyssnar_pa(tmp_path, monkeypatch):
+    startade, lyssnar = [], []
+    exe = tmp_path / "Lightshot.exe"
+    monkeypatch.setattr(program, "LIGHTSHOT_EXE", exe)
+    monkeypatch.setattr(program, "LIGHTSHOT_START_SEK", 0.0)
+    monkeypatch.setattr(program, "_installt", lambda: (2 | 4, 0x2C))
+    monkeypatch.setattr(program, "_lyssnas_pa", lambda flaggor, vk: bool(lyssnar))
+    monkeypatch.setattr(os, "startfile", startade.append, raising=False)
+    with pytest.raises(program.Programfel):
+        program.lightshot()   # inte igång och inte installerat
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(program.time, "sleep", lambda s: None)
+    with pytest.raises(program.Programfel):
+        program.lightshot()   # startar aldrig klart
+    assert startade == [exe]
+    monkeypatch.setattr(os, "startfile", lyssnar.append, raising=False)
+    assert program.lightshot() == [0xA2, 0xA0, 0x2C], "startas och trycks när det lyssnar"
+    assert program.lightshot() == [0xA2, 0xA0, 0x2C] and len(lyssnar) == 1, "startas inte en gång till"
+
+
+def test_notetaker_trycker_wisprs_eget_kortkommando(tmp_path, monkeypatch):
+    installningar = tmp_path / "config.json"
+    monkeypatch.setattr(win, "_wisprs_installningar", lambda: installningar)
+    monkeypatch.setattr(win, "wispr_igang", lambda: True)
+
+    def satt(genvagar):
+        installningar.write_text(json.dumps({"prefs": {"user": {"shortcuts": genvagar}}}), "utf-8")
+    satt({"162+91": "ptt", "164+77+91": "open_meeting_recorder"})
+    assert program.notetaker() == [0x5B, 0xA4, 0x4D], "Win först, så att den släpps sist, och M efter Alt"
+    for genvagar in ({"162+91": "ptt"}, {"77": "open_meeting_recorder"}, {"160+77": "open_meeting_recorder"},
+                     {"x+77": "open_meeting_recorder"}):
+        satt(genvagar)
+        with pytest.raises(program.Programfel):
+            program.notetaker()   # inget kortkommando, eller ett som skulle skriva text
+    installningar.unlink()
+    with pytest.raises(program.Programfel):
+        program.notetaker()
+    satt({"164+77+91": "open_meeting_recorder"})
+    monkeypatch.setattr(win, "wispr_igang", lambda: False)
+    with pytest.raises(program.Programfel):
+        program.notetaker()   # ingen lyssnar, så knappen får inte bli grön
+
+
+def test_notetaker_i_filen(tmp_path):
+    fil = tmp_path / "knappar.json"
+    fil.write_text(json.dumps([{"namn": "Notetaker", "tangenter": "Notetaker"}]), "utf-8")
+    egna, fel = knappar.las(fil)
+    assert not fel and "Notetaker" in egna[0].gor
+    d = LatsasDator()
+    try:
+        knappar.Knappar(fil, d._tangent, d.oppna, notetaker=lambda: [0x5B, 0xA4, 0x4D]).tryck(egna[0])
+        assert d.handelser[-6:] == [("ner", 0x5B), ("ner", 0xA4), ("ner", 0x4D), ("upp", 0x4D), ("upp", 0xA4), ("upp", 0x5B)]
+    finally:
+        d.stang()
+
+
+def test_mallen_gar_att_lasa(tmp_path):
+    fil = tmp_path / "knappar.json"
+    fil.write_text(json.dumps(knappar.MALL, ensure_ascii=False), "utf-8")
+    egna, fel = knappar.las(fil)
+    assert [k.namn for k in egna] == [p["namn"] for p in knappar.MALL] and not fel
+    assert all(len(k.namn) <= knappar.MAX_NAMN and len(k.namn.encode()) < 256 for k in egna)
+
+
+def test_oppna_gar_aldrig_genom_ett_skal(tmp_path, monkeypatch):
+    startade, anrop = [], []
+    monkeypatch.setattr(os, "startfile", startade.append, raising=False)
+    monkeypatch.setattr(knappar.subprocess, "Popen", lambda *a, **k: anrop.append((a, k)))
+    program = tmp_path / "program.exe"
+    program.write_bytes(b"MZ")
+    skript = tmp_path / "skript.cmd"
+    skript.write_bytes(b"rem")
+    knappar.oppna("https://example.com/a?b=c")
+    knappar.oppna(str(program))
+    knappar.oppna(str(program), ("--rapport", "a b & del"))
+    assert startade == ["https://example.com/a?b=c", program]
+    (lista,), nyckelord = anrop[0]
+    assert lista == [str(program), "--rapport", "a b & del"] and not nyckelord.get("shell")
+    with pytest.raises(knappar.Knappfel):
+        knappar._kontrollera_mal(str(skript), ["x"])   # ett skript med argument skulle tolkas av cmd
+    with pytest.raises(knappar.Knappfel):
+        knappar.oppna(str(tmp_path / "finns-inte.exe"))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "", str(tmp_path / "bin")]))
+    with pytest.raises(knappar.Knappfel):
+        knappar.hitta("program.exe")   # den aktuella mappen genomsöks inte, inte heller som "." i PATH
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "verktyg.exe").write_bytes(b"MZ")
+    assert knappar.hitta("verktyg") == tmp_path / "bin" / "verktyg.exe"
+
+
+def test_knapparna_laser_om_filen_nar_den_andras(tmp_path):
+    fil, logg = tmp_path / "knappar.json", []
+    k = knappar.Knappar(fil, logg=logg.append)
+    assert k.namn() == []
+    fil.write_text('[{"namn": "Ett", "tangenter": "f13"}, {"namn": "Fel", "tangenter": "x"}]', "utf-8")
+    assert k.namn() == ["Ett"] and k.namn() == ["Ett"] and len(logg) == 1, "felet loggas en gång per sparad fil"
+    fil.unlink()
+    assert k.namn() == []
+
+
+def test_kommandot_knappar_skapar_mallen(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(knappar, "FIL", tmp_path / "knappar.json")
+    monkeypatch.setattr(knappar.identitet, "MAPP", tmp_path)
+    assert knappar.kor() == 0
+    ut = capsys.readouterr().out
+    assert "Skapade" in ut and "Skrivbord" in ut and "trycker win+d" in ut
+    assert json.loads((tmp_path / "knappar.json").read_text("utf-8")) == knappar.MALL
+    (tmp_path / "knappar.json").write_text('[{"namn": "Fel", "tangenter": "x"}]', "utf-8")
+    assert knappar.kor() == 1 and "FEL  Knapp 1" in capsys.readouterr().out
