@@ -77,7 +77,7 @@ Du kan lägga upp till sex egna knappar på klockan. En knapp trycker ett kortko
 
 1. Klicka på mikrofonen bredvid datorns klocka och välj **Ändra klockans knappar**. Filen `.klockmick\knappar.json` i din hemmapp öppnas i Anteckningar. Första gången innehåller den sex exempel.
 2. Ändra, lägg till eller ta bort rader och spara med Ctrl+S. Klockan har de nya knapparna inom två sekunder. Du behöver inte starta om något.
-3. På klockan: tryck på ikonen med fyra rutor längst till höger i bågen. Knapparna visas i stället för den stora knappen. Tryck på en av dem. Knappen blir grön när datorn har gjort det.
+3. På klockan: tryck på ikonen med fyra rutor längst till höger i bågen. Knapparna visas i stället för den stora knappen. Tryck på en av dem. Knappen blir grön när datorn har skickat tangenterna eller öppnat programmet.
 
 ```json
 [
@@ -107,7 +107,9 @@ Du kan lägga upp till sex egna knappar på klockan. En knapp trycker ett kortko
 
 En knapp har `tangenter` eller `öppna`. Tangenterna heter `enter`, `esc`, `tab`, `mellanslag`, `backspace`, `delete`, `insert`, `home`, `end`, `pgup`, `pgdn`, `vänster`, `höger`, `upp`, `ner`, `spela`, `nästa`, `förra`, `ljud av`, `volym upp`, `volym ner` och `f1` till `f24`. En bokstav eller siffra kräver `ctrl`, `alt` eller `win`, så en knapp kan inte skriva text. I en sökväg skrivs varje bakstreck dubbelt: `"C:\\Program\\app.exe"`.
 
-Ikonen med fyra rutor finns bara när filen har minst en knapp. En knapp som Klockmick inte kan läsa hoppas över, och felet står i loggen och i kommandot `kontroll`. Är datorn låst säger klockan "Datorn är låst" och inget trycks.
+Ikonen med fyra rutor finns bara när filen har minst en knapp. En knapp som Klockmick inte kan läsa hoppas över, och felet står i loggen och i kommandot `kontroll`. Är datorn låst säger klockan "Datorn är låst" och inget trycks. Saknas programmet eller filen säger klockan "Det gick inte" när du trycker, och kommandona `knappar` och `kontroll` visar vilken knapp det gäller.
+
+Ligger ett fönster som körs som administratör främst kastar Windows tangenterna utan att säga till. Då blir knappen grön fast inget händer: klicka på ett annat fönster och tryck igen. `ctrl+alt+delete` går inte att lägga på en knapp, för Windows tar aldrig emot det från ett program.
 
 ## Ikonen i aktivitetsfältet
 

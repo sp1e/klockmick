@@ -18,11 +18,12 @@ START, LJUD, STOPP, PING = 0x01, 0x02, 0x03, 0x05
 HEJ, MIK, HK_SKICKA, HK_KASTA, HAMTA, HK_TALA, OPPNAT, KNAPP = 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D
 # Datorn -> klockan. Allt från LAGE och uppåt skickas bara till en klocka som har sagt HEJ (version 1.1 och senare).
 VALKOMMEN, PONG, RESULTAT = 0x10, 0x11, 0x13
-LAGE, HK_TEXT, HK_LJUD, APP, APP_BIT, KLIPP, KNAPPAR = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A
+LAGE, HK_TEXT, HK_LJUD, APP, APP_BIT, KLIPP, KNAPPAR, KNAPPSVAR = 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B
+MED_KNAPPSVAR = 6         # den första klockappen som säger vilken knapplista den visar och numrerar trycken
 
 # Tillåten längd på det klockan skickar
 LANGDER = {START: (0, 1), LJUD: (diktering.RUTA,), STOPP: (0,), PING: (0,), HEJ: (4,), MIK: (1,), HK_SKICKA: (2,),
-           HK_KASTA: (2,), HAMTA: (4,), HK_TALA: (2,), OPPNAT: (1,), KNAPP: (1,)}
+           HK_KASTA: (2,), HAMTA: (4,), HK_TALA: (2,), OPPNAT: (1,), KNAPP: (1, 3)}
 
 HANDSKAKNING_SEK = 5.0    # hela TLS-handskakningen, inte per paket
 TYST_SEK = 8.0            # klockan pingar varannan sekund
@@ -52,7 +53,8 @@ class Anslutning:
         self.budget, self.budget_tid = LJUDBUDGET_START, time.monotonic()
         self.ny, self.lage, self.lage_tid, self.hamtningar = False, None, 0.0, 0
         self.klockversion = 1   # tills klockan har sagt HEJ
-        self.knappnamn = None   # de egna knapparna som klockan visar just nu
+        self.knapplas = threading.Lock()
+        self.knappnamn, self.knapplista = None, 0   # de egna knapparna som klockan senast fick, och listans nummer
 
     def svara(self, typ, data=b""):
         self.ut.put(struct.pack(">BH", typ, len(data)) + data)
@@ -75,8 +77,16 @@ class Anslutning:
 
     def skicka_knappar(self, namn):
         """Namnen på de egna knapparna, i den ordning klockan ska visa dem. Vad de gör stannar på datorn."""
-        self.knappnamn = list(namn)
-        self.svara(KNAPPAR, bytes([len(namn)]) + b"".join(bytes([len(n.encode())]) + n.encode() for n in namn))
+        with self.knapplas:
+            self.knappnamn, self.knapplista = list(namn), (self.knapplista + 1) % 256
+            lista = bytes([self.knapplista]) if self.klockversion >= MED_KNAPPSVAR else b""
+            self.svara(KNAPPAR, lista + bytes([len(namn)])
+                       + b"".join(bytes([len(n.encode())]) + n.encode() for n in namn))
+
+    def visar(self, namn, lista):
+        """Sant när klockan visade de här knapparna vid trycket. Version 1.4 säger inte vilken lista den visade."""
+        with self.knapplas:
+            return namn == self.knappnamn and lista in (None, self.knapplista)
 
     def stang(self):
         self.stangd.set()
@@ -172,7 +182,17 @@ class Anslutning:
         elif typ == OPPNAT:
             self.nav.oppnat(data[0])
         elif typ == KNAPP:
-            self.nav.knapp_tryckt(data[0], self)
+            self._knapp(data)
+
+    def _knapp(self, data):
+        """Ett tryck på en egen knapp: numret, och från version 1.5 också listans och tryckets nummer."""
+        if (len(data) == 3) != (self.klockversion >= MED_KNAPPSVAR):
+            raise Protokollfel("fel längd för en knapp")
+        if len(data) == 1:
+            self.nav.knapp_tryckt(data[0], None, self, self.resultat)
+            return
+        nr, lista, tryck = data
+        self.nav.knapp_tryckt(nr, lista, self, lambda kod: self.svara(KNAPPSVAR, bytes([tryck, kod])))
 
     def _starta(self, lage):
         if lage > diktering.HK:

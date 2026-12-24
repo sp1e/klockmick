@@ -54,7 +54,7 @@ def kontroll():
         (autostart.pa(), "Startar med Windows", "Startar inte med Windows"),
     ]
     ut = [("  OK   " if ok else "  FEL  ") + (ja if ok else nej) for ok, ja, nej in rader]
-    egna, fel = knappar.las()
+    egna, fel = knappar.kontrollera()
     ut.append("  Egna knappar: %s" % (", ".join(k.namn for k in egna) or "inga. Kör: python klockmick.py knappar"))
     ut.extend("  FEL  %s" % rad for rad in fel)
     if parkopplad:

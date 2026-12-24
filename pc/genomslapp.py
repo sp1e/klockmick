@@ -13,6 +13,7 @@ TAKT = 0.02             # så ofta läses tangenterna
 WISPR_VARV = 5          # och vart femte varv om Wispr lyssnar, för det kostar mer
 INGEN_START = 1.2       # Wispr började aldrig lyssna: stäng mikrofonen igen
 EFTER_SLAPP = 0.6       # Wispr kan lyssna en kort stund efter att tangenterna släppts
+LYSSNAR_VIDARE = 3.0    # lyssnar Wispr längre än så utan nedtryckta tangenter är det Notetaker i ett möte
 
 
 class Dator:
@@ -120,8 +121,16 @@ class Genomslapp(threading.Thread):
         return antal
 
     def _vanta_ut(self):
-        """Väntar tills tangenterna är uppe och Wispr tyst, så att samma tryck inte startar om kopplingen."""
-        while self._ska_fortsatta() and (self.dator.nedtryckt() or self.dator.wispr_lyssnar()):
+        """Väntar tills tangenterna är uppe och Wispr tyst, så att samma tryck inte startar om kopplingen.
+
+        I ett möte tystnar Wispr inte. Då släpps datorns mikrofon fram igen efter en kort stund.
+        """
+        uppe = time.monotonic()
+        while self._ska_fortsatta():
+            if self.dator.nedtryckt():
+                uppe = time.monotonic()
+            elif not self.dator.wispr_lyssnar() or time.monotonic() - uppe > LYSSNAR_VIDARE:
+                return
             time.sleep(0.05)
 
     def _logga_fel(self, e):

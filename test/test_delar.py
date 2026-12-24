@@ -286,6 +286,34 @@ def test_klockan_gar_fore(slapp):
     assert vanta(lambda: len(d.par) == 2)
 
 
+def test_motet_hors_igen_efter_en_diktering_fran_klockan(slapp, monkeypatch):
+    monkeypatch.setattr(genomslapp, "LYSSNAR_VIDARE", 0.5)
+    d = slapp.dator
+    d.lyssnar = True   # Notetaker spelar in ett möte
+    assert vanta(lambda: d.par and d.par[0][1].antal > 5)
+    slapp.dikterare.pagar = True
+    assert vanta(lambda: not d.par[0][0].oppen)
+    time.sleep(0.1)
+    slapp.dikterare.pagar = False
+    time.sleep(0.25)
+    assert len(d.par) == 1, "slutet av dikteringen förblir rent"
+    assert vanta(lambda: len(d.par) == 2 and d.par[1][1].antal > 5), "Wispr lyssnar vidare, så det är ett möte"
+
+
+def test_motet_hors_igen_nar_klockan_nekas(slapp, monkeypatch):
+    monkeypatch.setattr(genomslapp, "LYSSNAR_VIDARE", 0.5)
+    d = slapp.dator
+    d.lyssnar = True
+    assert vanta(lambda: d.par and d.par[0][1].antal > 5)
+    ut = d.par[0][1]
+
+    def stang():   # datorn är låst: dikteringen nekas och är slut innan ljudet har hunnit stängas
+        slapp.dikterare.pagar = ut.oppen = False
+    ut.stang = stang
+    slapp.dikterare.pagar = True
+    assert vanta(lambda: len(d.par) == 2 and d.par[1][1].antal > 5)
+
+
 def test_genomslappet_avstangt_i_menyn(slapp):
     slapp.pa.clear()
     time.sleep(0.05)
@@ -839,6 +867,7 @@ class LatsasFonster:
 
     def __init__(self, forsok):
         self.kvar, self.framme, self.minimerat, self.aterstallt = forsok, 1, True, False
+        self.agare, self.dialog = {78: 77}, None   # 78 är en dialogruta som ägs av programmets fönster
 
     def IsIconic(self, hwnd):
         return self.minimerat
@@ -849,10 +878,13 @@ class LatsasFonster:
     def GetForegroundWindow(self):
         return self.framme
 
+    def GetAncestor(self, hwnd, hur):
+        return self.agare.get(hwnd, hwnd) if hur == 3 else None
+
     def SetForegroundWindow(self, hwnd):
         self.kvar -= 1
         if self.kvar == 0:
-            self.framme = hwnd
+            self.framme = self.dialog or hwnd
 
 
 def test_vaxla_tar_fram_fonstret(monkeypatch):
@@ -864,6 +896,10 @@ def test_vaxla_tar_fram_fonstret(monkeypatch):
     w = LatsasFonster(2)
     monkeypatch.setattr(program, "_user32", w)
     assert program.vaxla("a.exe") and w.framme == 77 and w.aterstallt
+    w = LatsasFonster(1)
+    w.dialog = 78
+    monkeypatch.setattr(program, "_user32", w)
+    assert program.vaxla("a.exe") and w.framme == 78, "programmets egen dialogruta räknas som programmet"
     monkeypatch.setattr(program, "_user32", LatsasFonster(1000))
     with pytest.raises(program.Programfel):
         program.vaxla("a.exe")

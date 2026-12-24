@@ -296,39 +296,46 @@ class Nav:
         if not bara_andrade or namn != till.knappnamn:
             till.skicka_knappar(namn)
 
-    def knapp_tryckt(self, nr, till):
-        """Klockan har tryckt på en egen knapp. Den får alltid en kod till svar."""
+    def knapp_tryckt(self, nr, lista, till, svara):
+        """Klockan har tryckt på en egen knapp i en viss lista. Den får alltid en kod till svar."""
         if self.knappar is None or not self._knapplas.acquire(blocking=False):
-            till.resultat(diktering.INGEN_KNAPP if self.knappar is None else diktering.UPPTAGEN)
+            svara(diktering.INGEN_KNAPP if self.knappar is None else diktering.UPPTAGEN)
             return
-        threading.Thread(target=self._tryck_knapp, args=(nr, till), name="knapp", daemon=True).start()
+        threading.Thread(target=self._tryck_knapp, args=(nr, lista, till, svara), name="knapp", daemon=True).start()
 
-    def _tryck_knapp(self, nr, till):
+    def _tryck_knapp(self, nr, lista, till, svara):
         try:
             time.sleep(max(0.0, self._knapp_tid + KNAPP_SEK - time.monotonic()))
-            kod = self._kor_knapp(nr, till)
-            till.resultat(kod)
+            kod = self._kor_knapp(nr, lista, till)
+            svara(kod)
             if kod == diktering.INGEN_KNAPP:
                 self.visa_knappar(till)   # filen har ändrats sedan klockan fick knapparna
         finally:
             self._knapp_tid = time.monotonic()
             self._knapplas.release()
 
-    def _kor_knapp(self, nr, till):
-        """Koden till klockan. Inget trycks på en låst dator eller medan en tangent redan hålls nere."""
+    def _knapphinder(self):
+        """Inget trycks på en låst dator eller medan en tangent redan hålls nere."""
         dator = self.dikterare.dator
         if dator.skarmen_last():
             return diktering.LAST
-        if dator.upptagen():
-            return diktering.UPPTAGEN
+        return diktering.UPPTAGEN if dator.upptagen() else None
+
+    def _kor_knapp(self, nr, lista, till):
+        """Koden till klockan."""
+        hinder = self._knapphinder()
+        if hinder is not None:
+            return hinder
         knappar = self.knappar.knappar()
-        if nr >= len(knappar) or [k.namn for k in knappar] != till.knappnamn:
+        if nr >= len(knappar) or not till.visar([k.namn for k in knappar], lista):
             return diktering.INGEN_KNAPP
         try:
-            self.knappar.tryck(knappar[nr])
+            hinder = self.knappar.tryck(knappar[nr], self._knapphinder)
         except Exception as e:   # klockan ska alltid få ett svar
             self.logg("Knappen %s gick inte att utföra: %s: %s" % (knappar[nr].namn, type(e).__name__, e))
             return diktering.KNAPP_FEL
+        if hinder is not None:
+            return hinder
         self.logg("Knappen %s trycktes från klockan" % knappar[nr].namn)
         return diktering.KNAPP_KLAR
 

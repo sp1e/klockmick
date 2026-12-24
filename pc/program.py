@@ -20,6 +20,7 @@ for _namn, _svar, _arg in (
         ("GetWindowThreadProcessId", wintypes.DWORD, (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))),
         ("ShowWindowAsync", wintypes.BOOL, (wintypes.HWND, ctypes.c_int)),
         ("SetForegroundWindow", wintypes.BOOL, (wintypes.HWND,)), ("GetForegroundWindow", wintypes.HWND, ()),
+        ("GetAncestor", wintypes.HWND, (wintypes.HWND, wintypes.UINT)),
         ("RegisterHotKey", wintypes.BOOL, (wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT)),
         ("UnregisterHotKey", wintypes.BOOL, (wintypes.HWND, ctypes.c_int))):
     _f = getattr(_user32, _namn)
@@ -86,7 +87,7 @@ def vaxla(exe):
     if _user32.IsIconic(hwnd):
         _user32.ShowWindowAsync(hwnd, 9)
     slut = time.monotonic() + FRAM_SEK
-    while _user32.GetForegroundWindow() != hwnd:
+    while _user32.GetAncestor(_user32.GetForegroundWindow(), 3) != hwnd:   # en egen dialogruta leder till fönstret
         if time.monotonic() > slut:
             raise Programfel("Windows lät inte %s komma fram" % exe)
         _far_byta_fonster()

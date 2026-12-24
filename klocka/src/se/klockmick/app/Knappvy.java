@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 
@@ -13,10 +14,12 @@ import java.nio.charset.StandardCharsets;
 /** De egna knapparna: upp till sex rutor i två kolumner ovanför bågen. Vad en knapp gör vet bara datorn. */
 final class Knappvy extends ViewGroup {
     interface Lyssnare {
+        /** Knappens nummer, eller BYTT när knapparna byttes medan fingret låg på skärmen. */
         void tryckt(int nr);
     }
 
-    static final int MAX = 6, MAX_BYTE = 1 + MAX * 41;   // samma gränser som datorn har, se knappar.py
+    static final int BYTT = -1;
+    static final int MAX = 6, MAX_BYTE = 2 + MAX * 41;   // listans nummer, antalet och namnen, se knappar.py
     private static final int BOTTEN = 0xFF1C1C1E, VITT = 0xFFFFFFFF, SVART = 0xFF000000;
 
     /** En knapp: en rundad ruta med namnet. Texten krymper när den inte får plats. */
@@ -65,7 +68,7 @@ final class Knappvy extends ViewGroup {
     }
 
     private final Ruta[] rutor = new Ruta[MAX];
-    private int antal;
+    private int antal, byten, bytenVidNed = -1;   // hur många gånger knapparna har bytts, nu och när fingret sattes ned
 
     Knappvy(Context c) {
         super(c);
@@ -79,8 +82,18 @@ final class Knappvy extends ViewGroup {
     void lyssna(Lyssnare l) {
         for (int i = 0; i < MAX; i++) {
             final int nr = i;
-            rutor[i].setOnClickListener(v -> l.tryckt(nr));
+            rutor[i].setOnClickListener(v -> {
+                boolean samma = bytenVidNed < 0 || bytenVidNed == byten;   // -1: ett klick utan finger, från TalkBack
+                bytenVidNed = -1;
+                l.tryckt(samma ? nr : BYTT);
+            });
         }
+    }
+
+    @Override
+    public boolean onInterceptTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) bytenVidNed = byten;
+        return false;
     }
 
     /** Namnen ur datorns meddelande: antalet, och sedan längd och text för varje knapp. Tomt när det inte stämmer. */
@@ -98,6 +111,7 @@ final class Knappvy extends ViewGroup {
 
     void visa(String[] namn) {
         antal = namn.length;
+        byten++;
         for (int i = 0; i < MAX; i++) {
             rutor[i].setVisibility(i < antal ? View.VISIBLE : View.GONE);
             if (i < antal) rutor[i].namn(namn[i]);

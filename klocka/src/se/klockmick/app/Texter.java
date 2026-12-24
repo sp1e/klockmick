@@ -2,7 +2,7 @@ package se.klockmick.app;
 
 /** Datorns svarskoder i klartext: {rubrik, rad}. Samma koder som i diktering.py. */
 final class Texter {
-    static final int KLAR = 0, TIDSGRANS = 5, ANTECKNAT = 9, SENARE = 10, KNAPP_KLAR = 15;
+    static final int KLAR = 0, TIDSGRANS = 5, ANTECKNAT = 9, SENARE = 10, KNAPP_KLAR = 15, INGEN_KNAPP = 16;
 
     private Texter() {}
 
@@ -23,7 +23,7 @@ final class Texter {
             case 13: return rad("Gick inte att spara", "");
             case 14: return rad("Ingen skärmbild", "Försök igen");
             case KNAPP_KLAR: return rad("Klart", "");
-            case 16: return rad("Knapparna ändrades", "Tryck igen");
+            case INGEN_KNAPP: return rad("Knapparna ändrades", "Tryck igen");
             case 17: return rad("Det gick inte", "Titta på datorn");
             default: return rad("Fel på datorn", "");
         }

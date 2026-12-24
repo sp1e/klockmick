@@ -105,7 +105,7 @@ on 5 GHz my PC never got an answer from the watch, and moving the PC to 2.4 GHz 
 
 A sixth icon joins the arc when `~/.klockmick/knappar.json` holds at least one button. Pick it, and up to six buttons
 take the place of the big one. A tap makes the PC press a shortcut, start a program or open a web address. The button
-turns green when the PC has done it.
+turns green when the PC has sent the keys or opened the target.
 
 ```json
 [
@@ -116,7 +116,11 @@ turns green when the PC has done it.
 ```
 
 `python pc\klockmick.py knappar` creates the file with six examples and lists what each button does. Save the file, and the
-watch has the new buttons within two seconds. Neither the receiver nor the watch app needs a restart.
+watch has the new buttons within two seconds. Neither the receiver nor the watch app needs a restart. If a program or file
+is missing, its button shows an error when you tap it, and `knappar` and `kontroll` list it.
+
+Windows discards the keys when the window in front runs as administrator, and it doesn't tell Klockmick. The button turns
+green anyway. `ctrl+alt+delete` is refused, because Windows never accepts it from a program.
 
 | Field | Value |
 |---|---|
@@ -201,7 +205,7 @@ TCP port 47810 carries the session. Every frame is one type byte, a two-byte len
 | `0x08`, `0x09`, `0x0B` | Watch to PC | Send, discard or read out the HK-47 text with this number |
 | `0x0A` | Watch to PC | Ask for an app version |
 | `0x0C` | Watch to PC | The HK-47 or screen mode was picked |
-| `0x0D` | Watch to PC | One of your own buttons was tapped, with its number |
+| `0x0D` | Watch to PC | One of your own buttons was tapped: its number, the number of the list it was in, and a number for the tap |
 | `0x10` | PC to watch | Welcome, sent once the watch's key is verified |
 | `0x11` | PC to watch | Pong |
 | `0x13` | PC to watch | Result: sent, locked, no cable, no Wispr, busy, time limit, connection lost, error, no screenshot and a few more |
@@ -210,11 +214,14 @@ TCP port 47810 carries the session. Every frame is one type byte, a two-byte len
 | `0x16` | PC to watch | The answer as MP3, in pieces |
 | `0x17`, `0x18` | PC to watch | App size and SHA-256, then the app in pieces |
 | `0x19` | PC to watch | A fixed sound, in pieces |
-| `0x1A` | PC to watch | The names of your own buttons |
+| `0x1A` | PC to watch | The names of your own buttons, with a number for the list |
+| `0x1B` | PC to watch | Result of a tap on one of your own buttons, with the number of the tap |
 
 The PC sends `0x14` and up only to a watch that has said hello, so version 1.0 of the watch app still works. Version 1.1 of the
 watch app needs the 1.1 receiver, so update the PC first. Screen mode needs version 1.2 on both, because older watch apps
 don't tell you that a screenshot comes along. Fixed sounds need version 1.3 on both, and your own buttons need 1.4 on both.
+Version 1.5 of the watch app needs the 1.5 receiver, which refuses a tap on a button from an outdated list. Version 1.4 of the
+watch app still works with it, but doesn't say which list it shows.
 
 The receiver closes the connection on an unknown type, a wrong length, or audio that arrives faster than real time.
 
@@ -255,7 +262,7 @@ The tests need `pytest` and `cryptography`:
 python -m pytest test
 ```
 
-198 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
+216 tests run the receiver over real TLS on localhost, with simulated keys and audio. They cover a fake PC, a fake watch, a
 relay that flips a byte, a slow handshake, malformed frames, a screen that locks mid-sentence, a lost connection, a crash
 with the microphone muted and an assistant that never answers. They press no keys and open no microphone. The watch app has no unit tests.
 
@@ -293,6 +300,8 @@ with the microphone muted and an assistant that never answers. They press no key
   plays there when I open the HK-47 mode. The other six occasions have so far run only in an Android emulator and in the tests.
 - Version 1.4 adds your own buttons. They work on the same watch: a button that presses `win+d` and one that starts
   Lightshot have been tapped there.
+- Version 1.5 fixes eleven faults that a code review found in the buttons of 1.4. It has so far run only in an Android
+  emulator and in the tests. Dictating from the watch during a Notetaker recording has only been tried with simulated audio.
 - Screen mode used Wispr Lens in version 1.1 and never worked on Flow Basic, where Wispr refuses Lens. Version 1.2 asks HK-47
   instead.
 - With several monitors, the screenshot shows the one with the active window.

@@ -100,6 +100,8 @@ def tolka_tangenter(text):
         raise Knappfel("samma tangent står två gånger")
     if ovriga and not ovriga[0][1] and not styr:
         raise Knappfel("en bokstav eller siffra kräver ctrl, alt eller win, annars skrivs den som text")
+    if {0xA2, 0xA4, 0x2E} <= set(koder):
+        raise Knappfel("Windows tar aldrig emot ctrl+alt+delete från ett program")
     return koder
 
 
@@ -122,20 +124,33 @@ def tryck_tangenter(koder, skicka=win.skicka_tangent):
 
 
 def _adress(mal):
-    delar = urlsplit(mal)
+    try:
+        delar = urlsplit(mal)
+    except ValueError as e:
+        raise Knappfel("adressen %s är felskriven" % mal) from e
     return delar.scheme in ("http", "https") and bool(delar.netloc)
+
+
+def _sokvag(mal):
+    """Hela sökvägen, eller filnamnet på ett program. Rör aldrig disken: en nätmapp kan låta vänta på sig."""
+    try:
+        p = Path(mal).expanduser()
+    except RuntimeError as e:
+        raise Knappfel("hittar inte hemmappen i %s" % mal) from e
+    if p.is_absolute():
+        return p
+    if p.name != mal:
+        raise Knappfel("ange hela sökvägen till %s" % mal)
+    return p if p.suffix else Path(mal + ".exe")
 
 
 def hitta(mal):
     """Filen, mappen eller programmet som ska öppnas. Den aktuella mappen genomsöks aldrig."""
-    p = Path(mal).expanduser()
-    if p.is_absolute():
-        if os.path.exists(p):
-            return p
+    namn = _sokvag(mal)
+    if namn.is_absolute():
+        if os.path.exists(namn):
+            return namn
         raise Knappfel("%s finns inte" % mal)
-    if p.name != mal:
-        raise Knappfel("ange hela sökvägen till %s" % mal)
-    namn = mal if p.suffix else mal + ".exe"
     for mapp in (Path(m) for m in os.environ.get("PATH", "").split(os.pathsep) if m):
         if mapp.is_absolute() and os.path.isfile(mapp / namn):
             return mapp / namn
@@ -166,10 +181,10 @@ def _kontrollera_mal(mal, argument):
             raise Knappfel("en webbadress tar inga argument")
     elif "://" in mal:
         raise Knappfel("bara adresser som börjar med http:// eller https:// går att öppna")
-    elif argument and hitta(mal).suffix.lower() != ".exe":
-        raise Knappfel("argument går bara att ge till ett program (.exe)")
     else:
-        hitta(mal)
+        fil = _sokvag(mal)
+        if argument and fil.suffix.lower() != ".exe":
+            raise Knappfel("argument går bara att ge till ett program (.exe)")
 
 
 def _kontrollera_fonster(exe, mal):
@@ -210,13 +225,13 @@ def _tolka(post):
 
 
 def las(fil=None):
-    """(knapparna, felen). En knapp med fel hoppas över och de andra gäller."""
+    """(knapparna, felen). En knapp med fel hoppas över och de andra gäller. OSError när filen inte går att läsa."""
     fil = fil or FIL
     try:
         poster = json.loads(fil.read_text("utf-8-sig"))
     except FileNotFoundError:
         return [], []
-    except (OSError, ValueError) as e:
+    except ValueError as e:
         return [], ["%s går inte att läsa: %s" % (fil.name, e)]
     if not isinstance(poster, list):
         return [], ["%s ska innehålla en lista med knappar inom [ och ]" % fil.name]
@@ -235,6 +250,22 @@ def las(fil=None):
     return knappar, fel
 
 
+def kontrollera(fil=None):
+    """Som las, men letar också efter det som ska öppnas. För kommandona, där det får ta tid."""
+    fil = fil or FIL
+    try:
+        knappar, fel = las(fil)
+    except OSError as e:
+        return [], ["%s går inte att läsa: %s" % (fil.name, e)]
+    for knapp in knappar:
+        try:
+            if knapp.mal and not _adress(knapp.mal):
+                hitta(knapp.mal)
+        except Knappfel as e:
+            fel.append("%s: %s" % (knapp.namn, e))
+    return knappar, fel
+
+
 class Knappar:
     """Knapparna i filen. Filen läses om när den har sparats, så nya knappar gäller utan omstart."""
 
@@ -242,7 +273,7 @@ class Knappar:
                  vaxla=program.vaxla, lightshot=program.lightshot, notetaker=program.notetaker):
         self.fil, self._skicka, self._starta, self.logg = fil or FIL, skicka, starta, logg
         self._vaxla, self._lasta = vaxla, {"lightshot": lightshot, "notetaker": notetaker}
-        self._las, self._stampel, self._knappar = threading.Lock(), False, []
+        self._las, self._stampel, self._last, self._knappar = threading.Lock(), False, False, []
 
     def _stampla(self):
         try:
@@ -255,21 +286,38 @@ class Knappar:
         with self._las:
             stampel = self._stampla()
             if stampel != self._stampel:
-                self._stampel = stampel
-                self._knappar, fel = las(self.fil)
-                for rad in fel:
-                    self.logg("Egna knappar: %s" % rad)
+                self._las_om(stampel)
             return list(self._knappar)
+
+    def _las_om(self, stampel):
+        try:
+            self._knappar, fel = las(self.fil)
+        except OSError as e:   # ett annat program håller filen: de gamla knapparna gäller tills den går att läsa
+            fel = [] if stampel == self._last else ["%s går inte att läsa just nu: %s" % (self.fil.name, e)]
+            self._last = stampel
+        else:
+            self._stampel, self._last = stampel, False
+        for rad in fel:
+            self.logg("Egna knappar: %s" % rad)
 
     def namn(self):
         return [k.namn for k in self.knappar()]
 
-    def tryck(self, knapp):
-        """Gör det knappen ska göra. WinFel, OSError, Knappfel eller Programfel när det inte går."""
+    def tryck(self, knapp, hinder=lambda: None):
+        """Gör det knappen ska göra. WinFel, OSError, Knappfel eller Programfel när det inte går.
+
+        hinder frågas precis före tangenterna, för Lightshot kan ha behövt flera sekunder på sig att starta.
+        Finns ett hinder trycks inget, och det returneras.
+        """
         if knapp.koder:
-            tryck_tangenter(self._lasta[knapp.koder]() if knapp.koder in LASTA else knapp.koder, self._skicka)
+            koder = self._lasta[knapp.koder]() if knapp.koder in LASTA else knapp.koder
+            stopp = hinder()
+            if stopp is not None:
+                return stopp
+            tryck_tangenter(koder, self._skicka)
         elif not (knapp.fonster and self._vaxla(knapp.fonster)):
             self._starta(knapp.mal, knapp.argument)
+        return None
 
 
 def skapa_mall():
@@ -289,7 +337,7 @@ def oppna_filen():
 def kor():
     """Kommandot knappar. Returnerar felkoden."""
     ny = skapa_mall()
-    knappar, fel = las()
+    knappar, fel = kontrollera()
     print(("Skapade %s med exempel." if ny else "Knapparna står i %s") % FIL)
     for nr, knapp in enumerate(knappar, 1):
         print("  %d  %-*s  %s" % (nr, MAX_NAMN, knapp.namn, knapp.gor))
